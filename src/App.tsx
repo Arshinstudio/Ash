@@ -131,6 +131,7 @@ function AppShell() {
     await reportAndMaybeBlockUser(user.id, reportTarget.id, reportReason, blockUser);
     if (blockUser) {
       setMatches((prev) => prev.filter((m) => m.otherUser.id !== reportTarget.id));
+      setReceivedLikes((prev) => prev.filter((l) => l.user.id !== reportTarget.id));
       if (screen.type === 'chat' && screen.match.otherUser.id === reportTarget.id) {
         setScreen({ type: 'tab', tab: 'matches' });
       }
@@ -203,7 +204,7 @@ function AppShell() {
             onBack={() => setScreen({ type: 'tab', tab: 'matches' })}
             onViewProfile={(p) => setViewedProfile(p)}
             onReportUser={(p) => setReportTarget(p)}
-            onConversationUpdated={() => void loadMatches()}
+            onConversationUpdated={loadMatches}
           />
         )}
 

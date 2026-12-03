@@ -209,7 +209,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </div>
                     <div className="flex items-center gap-1 text-[11px] text-white/80">
                       <MapPin className="w-3 h-3 text-[#4ECDC4]" />
-                      <span>{p.distance} km away</span>
+                      <span className="truncate">
+                        {p.locationName || 'Punjab, India'}
+                        {typeof p.distance === 'number' ? ` • ${p.distance} km away` : ''}
+                      </span>
                     </div>
                   </div>
                   <button

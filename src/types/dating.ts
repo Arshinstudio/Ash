@@ -11,7 +11,7 @@ export interface UserProfile {
   photoURL: string;
   photos: string[];
   interests: string[];
-  distance: number; // km
+  distance?: number | null; // km (only when real distance is available)
   occupation?: string;
   locationName?: string;
   isVerified: boolean;

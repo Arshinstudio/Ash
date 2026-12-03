@@ -169,24 +169,7 @@ function storedToPrefs(raw?: Partial<StoredPreferencesMap> | null): UserPreferen
   };
 }
 
-function estimateCityDistance(locA?: string, locB?: string): number {
-  const a = (locA || '').toLowerCase();
-  const b = (locB || '').toLowerCase();
-  if (!a || !b) return 10;
-  const cityA = a.split(',')[0].trim();
-  const cityB = b.split(',')[0].trim();
-  if (cityA && cityB && cityA === cityB) return 4;
-  const tricity = ['chandigarh', 'mohali', 'panchkula'];
-  if (tricity.some((c) => a.includes(c)) && tricity.some((c) => b.includes(c))) {
-    return 9;
-  }
-  return 28;
-}
-
-function mapPublicProfile(
-  data: Record<string, unknown>,
-  viewerLocation?: string
-): UserProfile {
+function mapPublicProfile(data: Record<string, unknown>): UserProfile {
   const createdAt = toIso(data.createdAt);
   return {
     id: String(data.id || ''),
@@ -199,7 +182,6 @@ function mapPublicProfile(
       ? (data.photos as string[])
       : [String(data.photoURL || DEFAULT_AVATAR)],
     interests: Array.isArray(data.interests) ? (data.interests as string[]) : [],
-    distance: estimateCityDistance(viewerLocation, String(data.locationName || '')),
     occupation: String(data.occupation || ''),
     locationName: String(data.locationName || 'Punjab, India'),
     isVerified: Boolean(data.isVerified),
@@ -207,6 +189,41 @@ function mapPublicProfile(
     createdAt,
     lastActive: toIso(data.lastActive),
   };
+}
+
+async function getBlockedUidSet(uid: string): Promise<Set<string>> {
+  let asBlocker;
+  let asBlocked;
+  try {
+    [asBlocker, asBlocked] = await Promise.all([
+      getDocs(query(collection(db, 'blocks'), where('blockerUid', '==', uid))),
+      getDocs(query(collection(db, 'blocks'), where('blockedUid', '==', uid))),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'blocks');
+  }
+  const blocked = new Set<string>();
+  for (const d of asBlocker.docs) {
+    const target = d.data()?.blockedUid;
+    if (typeof target === 'string' && target) blocked.add(target);
+  }
+  for (const d of asBlocked.docs) {
+    const source = d.data()?.blockerUid;
+    if (typeof source === 'string' && source) blocked.add(source);
+  }
+  return blocked;
+}
+
+async function isBlockedBetween(uid1: string, uid2: string): Promise<boolean> {
+  try {
+    const [b1, b2] = await Promise.all([
+      getDoc(doc(db, 'blocks', `${uid1}_${uid2}`)),
+      getDoc(doc(db, 'blocks', `${uid2}_${uid1}`)),
+    ]);
+    return b1.exists() || b2.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `blocks/${uid1}_${uid2}`);
+  }
 }
 
 export async function bootstrapUserProfile(
@@ -332,7 +349,6 @@ export async function loadAuthUser(fbUser: FirebaseUser): Promise<AuthUser | nul
     photoURL: String(pubData.photoURL || DEFAULT_AVATAR),
     photos: Array.isArray(pubData.photos) ? (pubData.photos as string[]) : [DEFAULT_AVATAR],
     interests: Array.isArray(pubData.interests) ? (pubData.interests as string[]) : [],
-    distance: 0,
     occupation: String(pubData.occupation || ''),
     locationName: String(pubData.locationName || 'Chandigarh, Punjab'),
     isVerified: Boolean(pubData.isVerified),
@@ -349,13 +365,12 @@ export async function loadAuthUser(fbUser: FirebaseUser): Promise<AuthUser | nul
 }
 
 export async function getPublicProfileById(
-  userId: string,
-  viewerLocation?: string
+  userId: string
 ): Promise<UserProfile | null> {
   try {
     const snap = await getDoc(doc(db, 'publicProfiles', userId));
     if (!snap.exists()) return null;
-    return mapPublicProfile(snap.data(), viewerLocation);
+    return mapPublicProfile(snap.data());
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `publicProfiles/${userId}`);
   }
@@ -379,19 +394,24 @@ export async function getDiscoverableProfiles(
 
   let profilesSnap;
   let swipesSnap;
-  let blocksSnap;
+  let blockedIds: Set<string>;
   try {
-    [profilesSnap, swipesSnap, blocksSnap] = await Promise.all([
-      getDocs(query(collection(db, 'publicProfiles'), where('showMe', '==', true))),
+    [profilesSnap, swipesSnap, blockedIds] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'publicProfiles'),
+          where('showMe', '==', true),
+          where('age', '>=', 18)
+        )
+      ),
       getDocs(collection(db, 'users', currentUser.id, 'swipes')),
-      getDocs(collection(db, 'users', currentUser.id, 'blocks')),
+      getBlockedUidSet(currentUser.id),
     ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'publicProfiles');
   }
 
   const swipedIds = new Set(swipesSnap.docs.map((d) => d.id));
-  const blockedIds = new Set(blocksSnap.docs.map((d) => d.id));
 
   const minAge = filters?.minAge ?? currentUser.preferences.ageRange.min ?? 18;
   const maxAge = filters?.maxAge ?? currentUser.preferences.ageRange.max ?? 100;
@@ -399,14 +419,15 @@ export async function getDiscoverableProfiles(
   const genderPref = filters?.gender ?? currentUser.preferences.genderPreference ?? 'everyone';
   const cityFilter =
     filters?.city && filters.city !== 'All Punjab' ? filters.city.toLowerCase() : null;
+  const viewerCity = (currentUser.locationName || '').split(',')[0].trim().toLowerCase();
 
   const list = profilesSnap.docs
-    .map((d) => mapPublicProfile(d.data(), currentUser.locationName))
+    .map((d) => mapPublicProfile(d.data()))
     .filter((p) => {
       if (p.id === currentUser.id) return false;
       if (swipedIds.has(p.id) || blockedIds.has(p.id)) return false;
       if (p.age < Math.max(18, minAge) || p.age > maxAge) return false;
-      if (p.distance > maxDistance) return false;
+      if (typeof p.distance === 'number' && p.distance > maxDistance) return false;
       if (genderPref === 'women' && p.gender !== 'woman') return false;
       if (genderPref === 'men' && p.gender !== 'man') return false;
       if (cityFilter && !(p.locationName || '').toLowerCase().includes(cityFilter)) return false;
@@ -414,7 +435,14 @@ export async function getDiscoverableProfiles(
     });
 
   if (filters?.sortBy === 'distance') {
-    return [...list].sort((a, b) => a.distance - b.distance);
+    return [...list].sort((a, b) => {
+      const aCity = (a.locationName || '').split(',')[0].trim().toLowerCase();
+      const bCity = (b.locationName || '').split(',')[0].trim().toLowerCase();
+      const aSame = viewerCity && aCity === viewerCity ? 0 : 1;
+      const bSame = viewerCity && bCity === viewerCity ? 0 : 1;
+      if (aSame !== bSame) return aSame - bSame;
+      return new Date(b.lastActive).getTime() - new Date(a.lastActive).getTime();
+    });
   }
   if (filters?.sortBy === 'newest') {
     return [...list].sort(
@@ -463,16 +491,29 @@ export async function recordSwipe(
   const nextSupers =
     action === 'superlike' ? currentUser.superLikesUsedToday + 1 : currentUser.superLikesUsedToday;
 
+  if (await isBlockedBetween(uid, targetId)) {
+    throw new Error('Cannot interact with a blocked user');
+  }
+
   const incomingLikeRef = doc(db, 'likes', `${targetId}_${uid}`);
+  const outgoingLikeRef = doc(db, 'likes', `${uid}_${targetId}`);
+  const { matchId, uidA, uidB } = getCanonicalMatchId(uid, targetId);
+  const matchRef = doc(db, 'matches', matchId);
+
   let incomingSnap;
+  let existingMatchSnap;
   try {
-    incomingSnap = await getDoc(incomingLikeRef);
+    [incomingSnap, existingMatchSnap] = await Promise.all([
+      getDoc(incomingLikeRef),
+      getDoc(matchRef),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `likes/${targetId}_${uid}`);
   }
 
   const isMutual =
     (action === 'like' || action === 'superlike') &&
+    !existingMatchSnap.exists() &&
     incomingSnap.exists() &&
     incomingSnap.data()?.status === 'pending';
 
@@ -494,12 +535,20 @@ export async function recordSwipe(
   let createdMatch: MatchConversation | undefined;
 
   if (isMutual) {
-    const { matchId, uidA, uidB } = getCanonicalMatchId(uid, targetId);
     batch.update(incomingLikeRef, {
       status: 'matched',
       updatedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'matches', matchId), {
+    batch.set(outgoingLikeRef, {
+      id: `${uid}_${targetId}`,
+      fromUid: uid,
+      toUid: targetId,
+      type: action,
+      status: 'matched',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(matchRef, {
       id: matchId,
       uidA,
       uidB,
@@ -520,9 +569,9 @@ export async function recordSwipe(
       matchedAt: new Date().toISOString(),
       chatThemeId: 'default',
     };
-  } else if (action === 'like' || action === 'superlike') {
+  } else if ((action === 'like' || action === 'superlike') && !existingMatchSnap.exists()) {
     const likeId = `${uid}_${targetId}`;
-    batch.set(doc(db, 'likes', likeId), {
+    batch.set(outgoingLikeRef, {
       id: likeId,
       fromUid: uid,
       toUid: targetId,
@@ -596,17 +645,23 @@ export async function loadMatchesAndLikes(currentUser: AuthUser): Promise<{
   let snapA;
   let snapB;
   let likesSnap;
+  let blockedIds: Set<string>;
   try {
-    [snapA, snapB, likesSnap] = await Promise.all([
+    [snapA, snapB, likesSnap, blockedIds] = await Promise.all([
       getDocs(query(collection(db, 'matches'), where('uidA', '==', uid))),
       getDocs(query(collection(db, 'matches'), where('uidB', '==', uid))),
       getDocs(query(collection(db, 'likes'), where('toUid', '==', uid))),
+      getBlockedUidSet(uid),
     ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'matches');
   }
 
-  const allMatchDocs = [...snapA.docs, ...snapB.docs];
+  const allMatchDocs = [...snapA.docs, ...snapB.docs].filter((d) => {
+    const data = d.data();
+    const otherUid = data.uidA === uid ? String(data.uidB) : String(data.uidA);
+    return !blockedIds.has(otherUid);
+  });
   const partnerUids = new Set<string>();
 
   for (const d of allMatchDocs) {
@@ -615,7 +670,10 @@ export async function loadMatchesAndLikes(currentUser: AuthUser): Promise<{
     partnerUids.add(otherUid);
   }
 
-  const pendingLikes = likesSnap.docs.filter((d) => d.data()?.status === 'pending');
+  const pendingLikes = likesSnap.docs.filter((d) => {
+    const data = d.data();
+    return data?.status === 'pending' && !blockedIds.has(String(data.fromUid));
+  });
   for (const d of pendingLikes) {
     partnerUids.add(String(d.data().fromUid));
   }
@@ -626,7 +684,7 @@ export async function loadMatchesAndLikes(currentUser: AuthUser): Promise<{
       try {
         const snap = await getDoc(doc(db, 'publicProfiles', pid));
         if (snap.exists()) {
-          profileMap.set(pid, mapPublicProfile(snap.data(), currentUser.locationName));
+          profileMap.set(pid, mapPublicProfile(snap.data()));
         }
       } catch {
         // Skip deleted or inaccessible profiles
@@ -717,6 +775,10 @@ export async function respondToLike(
     }
   }
 
+  if (await isBlockedBetween(uid, otherUser.id)) {
+    throw new Error('Cannot respond to a blocked user');
+  }
+
   const { matchId, uidA, uidB } = getCanonicalMatchId(uid, otherUser.id);
   try {
     const batch = writeBatch(db);
@@ -726,6 +788,15 @@ export async function respondToLike(
       targetId: otherUser.id,
       action: 'like',
       createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'likes', `${uid}_${otherUser.id}`), {
+      id: `${uid}_${otherUser.id}`,
+      fromUid: uid,
+      toUid: otherUser.id,
+      type: 'like',
+      status: 'matched',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
     batch.set(doc(db, 'matches', matchId), {
       id: matchId,
@@ -1017,27 +1088,6 @@ export async function updateUserPreferences(
   return normalized;
 }
 
-export async function setPremiumPlan(
-  currentUser: AuthUser,
-  plan: 'trial' | 'monthly' | 'yearly'
-): Promise<AuthUser> {
-  const uid = currentUser.id;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      isPremium: true,
-      premiumPlan: plan,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
-  }
-  return {
-    ...currentUser,
-    isPremium: true,
-    premiumPlan: plan,
-  };
-}
-
 export async function loadEvents(
   uid: string,
   category = 'all'
@@ -1253,22 +1303,21 @@ export async function reportAndMaybeBlockUser(
       createdAt: serverTimestamp(),
     });
     if (blockUser) {
-      batch.set(doc(db, 'users', uid, 'blocks', targetUid), {
-        ownerId: uid,
-        targetId: targetUid,
+      const blockId = `${uid}_${targetUid}`;
+      batch.set(doc(db, 'blocks', blockId), {
+        id: blockId,
+        blockerUid: uid,
+        blockedUid: targetUid,
         createdAt: serverTimestamp(),
       });
-    }
-    await batch.commit();
-
-    if (blockUser) {
       const { matchId } = getCanonicalMatchId(uid, targetUid);
       const matchRef = doc(db, 'matches', matchId);
       const matchSnap = await getDoc(matchRef);
       if (matchSnap.exists()) {
-        await deleteDoc(matchRef);
+        batch.delete(matchRef);
       }
     }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `reports/${reportId}`);
   }

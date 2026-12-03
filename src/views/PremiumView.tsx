@@ -1,39 +1,15 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Check, Crown, Heart, Palette, Sparkles, Star, Zap } from 'lucide-react';
+import React from 'react';
+import { ArrowLeft, Check, Crown, Heart, Lock, Palette, Sparkles, Star, Zap } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { setPremiumPlan } from '../services/firestoreDating';
 
 interface PremiumViewProps {
   onBack: () => void;
 }
 
 export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
-  const { user, setUser } = useAuth();
+  const { user } = useAuth();
   const { isDark } = useTheme();
-  const [processing, setProcessing] = useState(false);
-
-  const activateTrial = async () => {
-    if (!user) return;
-    setProcessing(true);
-    try {
-      const updated = await setPremiumPlan(user, 'trial');
-      setUser(updated);
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const upgradePlan = async (plan: 'monthly' | 'yearly') => {
-    if (!user) return;
-    setProcessing(true);
-    try {
-      const updated = await setPremiumPlan(user, plan);
-      setUser(updated);
-    } finally {
-      setProcessing(false);
-    }
-  };
 
   return (
     <div className="h-full w-full max-w-2xl mx-auto px-4 pt-4 pb-8 overflow-y-auto no-scrollbar">
@@ -111,25 +87,38 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
         </div>
       ) : (
         <div className="space-y-3">
+          <div
+            className={`rounded-2xl p-3.5 border flex items-start gap-2.5 text-xs ${
+              isDark
+                ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#9B9BC0]'
+                : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+            }`}
+          >
+            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#F59E0B]" />
+            <span>
+              Paid subscriptions and trials are temporarily unavailable while verified payment processing is being integrated.
+            </span>
+          </div>
+
           <button
             type="button"
-            disabled={processing}
-            onClick={() => void activateTrial()}
-            className="w-full py-4 rounded-2xl text-white font-extrabold shadow-lg cursor-pointer transition hover:opacity-95"
+            disabled
+            aria-disabled="true"
+            className="w-full py-4 rounded-2xl text-white/80 font-extrabold shadow-lg opacity-55 cursor-not-allowed"
             style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
           >
-            Start 7-Day Free Trial
+            7-Day Free Trial (Coming Soon)
           </button>
 
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              disabled={processing}
-              onClick={() => void upgradePlan('monthly')}
-              className={`p-4 rounded-2xl border text-left cursor-pointer transition ${
+              disabled
+              aria-disabled="true"
+              className={`p-4 rounded-2xl border text-left opacity-60 cursor-not-allowed ${
                 isDark
-                  ? 'bg-[#1A1A2E] border-[#3A3A5C] hover:border-[#6C63FF]'
-                  : 'bg-white border-[#E8EAF6] hover:border-[#6C63FF]'
+                  ? 'bg-[#1A1A2E] border-[#3A3A5C]'
+                  : 'bg-white border-[#E8EAF6]'
               }`}
             >
               <p className="text-xs font-bold text-[#6B7194]">Monthly</p>
@@ -140,9 +129,9 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
 
             <button
               type="button"
-              disabled={processing}
-              onClick={() => void upgradePlan('yearly')}
-              className={`p-4 rounded-2xl border-2 border-[#F59E0B] text-left cursor-pointer relative ${
+              disabled
+              aria-disabled="true"
+              className={`p-4 rounded-2xl border-2 border-[#F59E0B] text-left relative opacity-60 cursor-not-allowed ${
                 isDark ? 'bg-[#1A1A2E]' : 'bg-white'
               }`}
             >

@@ -56,6 +56,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [scheduledTime, setScheduledTime] = useState('Tonight at 8:00 PM');
   const [reactingMessageId, setReactingMessageId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const onConversationUpdatedRef = useRef(onConversationUpdated);
+  onConversationUpdatedRef.current = onConversationUpdated;
 
   const activeTheme = CHAT_THEMES[themeId] || CHAT_THEMES.default;
 
@@ -65,7 +67,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setThemeId(match.chatThemeId || 'default');
 
     void markMatchRead(match.matchId, user.id).then(() => {
-      onConversationUpdated();
+      onConversationUpdatedRef.current();
     });
 
     const unsub = subscribeMatchMessages(match.matchId, (msgs) => {
@@ -76,7 +78,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return () => {
       unsub();
     };
-  }, [match.matchId, match.chatThemeId, user, onConversationUpdated]);
+  }, [match.matchId, match.chatThemeId, user]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });

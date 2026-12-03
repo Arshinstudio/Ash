@@ -12,12 +12,31 @@ service cloud.firestore {
     }
 
     // Reusable Global Security Primitives
+    // UIDs never contain underscores, keeping compound IDs (uidA_uidB) unambiguous.
+    function isValidUid(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9\\-]+$');
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidCompoundId(id) {
       return id is string && id.size() >= 3 && id.size() <= 257 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isCompoundParticipant(compoundId) {
+      let parts = compoundId.split('_');
+      return parts.size() == 2 && (parts[0] == request.auth.uid || parts[1] == request.auth.uid);
+    }
+
+    function isCompoundFirstPartOwner(compoundId) {
+      let parts = compoundId.split('_');
+      return parts.size() == 2 && parts[0] == request.auth.uid;
+    }
+
+    function canonicalMatchId(u1, u2) {
+      return u1 < u2 ? u1 + '_' + u2 : u2 + '_' + u1;
     }
 
     function incoming() {
@@ -40,6 +59,11 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isBlockedEitherWay(u1, u2) {
+      return exists(/databases/$(database)/documents/blocks/$(u1 + '_' + u2))
+        || exists(/databases/$(database)/documents/blocks/$(u2 + '_' + u1));
+    }
+
     // Validation Blueprint: PublicProfile (Zero PII, 18+ enforced, non-self-verifiable)
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll([
@@ -53,7 +77,7 @@ service cloud.firestore {
         'isOnline', 'showMe', 'createdAt', 'lastActive'
       ])
       && data.id is string
-      && isValidId(data.id)
+      && isValidUid(data.id)
       && data.id == userId
       && data.id == request.auth.uid
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
@@ -114,7 +138,7 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ])
       && data.uid is string
-      && isValidId(data.uid)
+      && isValidUid(data.uid)
       && data.uid == userId
       && data.uid == request.auth.uid
       && data.email is string && data.email.size() <= 160
@@ -134,22 +158,23 @@ service cloud.firestore {
     function isValidSwipe(data, userId, targetId) {
       return data.keys().hasAll(['ownerId', 'targetId', 'action', 'createdAt'])
       && data.keys().hasOnly(['ownerId', 'targetId', 'action', 'createdAt'])
-      && data.ownerId is string && isValidId(data.ownerId)
+      && data.ownerId is string && isValidUid(data.ownerId)
       && data.ownerId == userId && data.ownerId == request.auth.uid
-      && data.targetId is string && isValidId(data.targetId) && data.targetId == targetId
+      && data.targetId is string && isValidUid(data.targetId) && data.targetId == targetId
       && data.targetId != data.ownerId
       && data.action is string && data.action in ['like', 'pass', 'superlike']
       && data.createdAt is timestamp;
     }
 
-    // Validation Blueprint: BlockRecord
-    function isValidBlock(data, userId, targetId) {
-      return data.keys().hasAll(['ownerId', 'targetId', 'createdAt'])
-      && data.keys().hasOnly(['ownerId', 'targetId', 'createdAt'])
-      && data.ownerId is string && isValidId(data.ownerId)
-      && data.ownerId == userId && data.ownerId == request.auth.uid
-      && data.targetId is string && isValidId(data.targetId) && data.targetId == targetId
-      && data.targetId != data.ownerId
+    // Validation Blueprint: Bidirectional BlockRecord
+    function isValidBlock(data, blockId) {
+      return data.keys().hasAll(['id', 'blockerUid', 'blockedUid', 'createdAt'])
+      && data.keys().hasOnly(['id', 'blockerUid', 'blockedUid', 'createdAt'])
+      && data.id is string && isValidCompoundId(data.id) && data.id == blockId
+      && data.blockerUid is string && isValidUid(data.blockerUid)
+      && data.blockedUid is string && isValidUid(data.blockedUid)
+      && data.blockerUid != data.blockedUid
+      && data.id == data.blockerUid + '_' + data.blockedUid
       && data.createdAt is timestamp;
     }
 
@@ -158,7 +183,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'phone', 'relation', 'createdAt'])
       && data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'relation', 'createdAt'])
       && data.id is string && isValidId(data.id) && data.id == contactId
-      && data.ownerId is string && isValidId(data.ownerId)
+      && data.ownerId is string && isValidUid(data.ownerId)
       && data.ownerId == userId && data.ownerId == request.auth.uid
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
       && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
@@ -171,8 +196,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'fromUid', 'toUid', 'type', 'status', 'createdAt', 'updatedAt'])
       && data.keys().hasOnly(['id', 'fromUid', 'toUid', 'type', 'status', 'createdAt', 'updatedAt'])
       && data.id is string && isValidCompoundId(data.id) && data.id == likeId
-      && data.fromUid is string && isValidId(data.fromUid)
-      && data.toUid is string && isValidId(data.toUid)
+      && data.fromUid is string && isValidUid(data.fromUid)
+      && data.toUid is string && isValidUid(data.toUid)
       && data.fromUid != data.toUid
       && data.id == data.fromUid + '_' + data.toUid
       && data.type is string && data.type in ['like', 'superlike']
@@ -194,8 +219,8 @@ service cloud.firestore {
         'matchedAt', 'updatedAt'
       ])
       && data.id is string && isValidCompoundId(data.id) && data.id == matchId
-      && data.uidA is string && isValidId(data.uidA)
-      && data.uidB is string && isValidId(data.uidB)
+      && data.uidA is string && isValidUid(data.uidA)
+      && data.uidB is string && isValidUid(data.uidB)
       && data.uidA < data.uidB
       && data.id == data.uidA + '_' + data.uidB
       && data.chatThemeId is string && data.chatThemeId.size() <= 40
@@ -220,9 +245,9 @@ service cloud.firestore {
       ])
       && data.id is string && isValidId(data.id) && data.id == messageId
       && data.matchId is string && isValidCompoundId(data.matchId) && data.matchId == matchId
-      && data.uidA is string && isValidId(data.uidA)
-      && data.uidB is string && isValidId(data.uidB)
-      && data.senderId is string && isValidId(data.senderId)
+      && data.uidA is string && isValidUid(data.uidA)
+      && data.uidB is string && isValidUid(data.uidB)
+      && data.senderId is string && isValidUid(data.senderId)
       && (data.senderId == data.uidA || data.senderId == data.uidB)
       && data.content is string && data.content.size() <= 2000
       && data.type is string && data.type in ['text', 'image']
@@ -248,7 +273,7 @@ service cloud.firestore {
         'hostName', 'imageUrl', 'createdAt', 'updatedAt'
       ])
       && data.id is string && isValidId(data.id) && data.id == eventId
-      && data.creatorId is string && isValidId(data.creatorId)
+      && data.creatorId is string && isValidUid(data.creatorId)
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
       && data.description is string && data.description.size() <= 600
       && data.category is string && data.category in ['networking', 'singles_mixer', 'social_party', 'speed_dating', 'activity']
@@ -256,7 +281,7 @@ service cloud.firestore {
       && data.startTime is string && data.startTime.size() <= 40
       && data.maxAttendees is number && data.maxAttendees >= 2 && data.maxAttendees <= 200
       && data.attendeeIds is list && data.attendeeIds.size() <= data.maxAttendees && data.attendeeIds.size() <= 200
-      && (data.attendeeIds.size() == 0 || (data.attendeeIds[0] is string && isValidId(data.attendeeIds[0])))
+      && (data.attendeeIds.size() == 0 || (data.attendeeIds[0] is string && isValidUid(data.attendeeIds[0])))
       && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
       && data.imageUrl is string && data.imageUrl.size() <= 500
       && data.createdAt is timestamp
@@ -268,37 +293,48 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'reporterUid', 'targetUid', 'reason', 'createdAt'])
       && data.keys().hasOnly(['id', 'reporterUid', 'targetUid', 'reason', 'createdAt'])
       && data.id is string && isValidId(data.id) && data.id == reportId
-      && data.reporterUid is string && isValidId(data.reporterUid) && data.reporterUid == request.auth.uid
-      && data.targetUid is string && isValidId(data.targetUid) && data.targetUid != request.auth.uid
+      && data.reporterUid is string && isValidUid(data.reporterUid) && data.reporterUid == request.auth.uid
+      && data.targetUid is string && isValidUid(data.targetUid) && data.targetUid != request.auth.uid
       && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
       && data.createdAt is timestamp;
     }
 
-    // Master Gate helper for match subcollection
-    function isMatchParticipant(matchId) {
-      let matchData = get(/databases/$(database)/documents/matches/$(matchId)).data;
-      return matchData.uidA == request.auth.uid || matchData.uidB == request.auth.uid;
+    // Master Gate helper for match subcollection (requires match to exist and neither user blocked)
+    function isActiveMatchParticipant(matchId) {
+      return exists(/databases/$(database)/documents/matches/$(matchId))
+        && (
+          get(/databases/$(database)/documents/matches/$(matchId)).data.uidA == request.auth.uid
+          || get(/databases/$(database)/documents/matches/$(matchId)).data.uidB == request.auth.uid
+        )
+        && !isBlockedEitherWay(
+          get(/databases/$(database)/documents/matches/$(matchId)).data.uidA,
+          get(/databases/$(database)/documents/matches/$(matchId)).data.uidB
+        );
     }
 
     // Collection: Public Profiles (Zero PII, 18+ Enforced, Non-Self-Verifiable)
     match /publicProfiles/{userId} {
-      allow get: if isVerifiedUser() && isValidId(userId) && (
+      allow get: if isVerifiedUser() && isValidUid(userId) && (
         isOwner(userId)
-        || (existing().showMe == true && existing().age >= 18)
-        || exists(/databases/$(database)/documents/matches/$(request.auth.uid + '_' + userId))
-        || exists(/databases/$(database)/documents/matches/$(userId + '_' + request.auth.uid))
-        || exists(/databases/$(database)/documents/likes/$(userId + '_' + request.auth.uid))
+        || (
+          !isBlockedEitherWay(request.auth.uid, userId) && (
+            resource == null
+            || (existing().showMe == true && existing().age >= 18)
+            || exists(/databases/$(database)/documents/matches/$(canonicalMatchId(request.auth.uid, userId)))
+            || exists(/databases/$(database)/documents/likes/$(userId + '_' + request.auth.uid))
+          )
+        )
       );
       allow list: if isVerifiedUser() && existing().showMe == true && existing().age >= 18;
       allow create: if isVerifiedUser()
-        && isValidId(userId)
+        && isValidUid(userId)
         && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().isVerified == false
         && incoming().createdAt == request.time
         && incoming().lastActive == request.time;
       allow update: if isVerifiedUser()
-        && isValidId(userId)
+        && isValidUid(userId)
         && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().id == existing().id
@@ -309,15 +345,15 @@ service cloud.firestore {
           'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
           'interests', 'occupation', 'locationName', 'isOnline', 'showMe', 'lastActive'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow delete: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
     }
 
-    // Collection: Private User Accounts (Owner-Only PII)
+    // Collection: Private User Accounts (Owner-Only PII, Immutable Premium Status)
     match /users/{userId} {
-      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow get: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
       allow list: if false;
       allow create: if isVerifiedUser()
-        && isValidId(userId)
+        && isValidUid(userId)
         && isOwner(userId)
         && isValidPrivateUser(incoming(), userId)
         && incoming().isPremium == false
@@ -327,11 +363,13 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
-        && isValidId(userId)
+        && isValidUid(userId)
         && isOwner(userId)
         && isValidPrivateUser(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().email == existing().email
+        && incoming().isPremium == existing().isPremium
+        && incoming().premiumPlan == existing().premiumPlan
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
@@ -339,115 +377,173 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'updatedAt'])
           // Action 2: Update daily swipe counters
           || incoming().diff(existing()).affectedKeys().hasOnly(['swipesUsedToday', 'superLikesUsedToday', 'lastSwipeDate', 'updatedAt'])
-          // Action 3: Update premium trial/plan status
-          || incoming().diff(existing()).affectedKeys().hasOnly(['isPremium', 'premiumPlan', 'updatedAt'])
         );
-      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow delete: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
 
       // Subcollection: Swipes (Master Gate on parent /users/{userId})
       match /swipes/{targetId} {
-        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+        allow get: if isVerifiedUser() && isValidUid(userId) && isValidUid(targetId)
           && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if isVerifiedUser() && isValidId(userId)
+        allow list: if isVerifiedUser() && isValidUid(userId)
           && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+        allow create: if isVerifiedUser() && isValidUid(userId) && isValidUid(targetId)
           && isOwner(userId)
           && isValidSwipe(incoming(), userId, targetId)
           && incoming().createdAt == request.time
+          && !isBlockedEitherWay(userId, targetId)
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow update: if false;
-        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
-          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
-      }
-
-      // Subcollection: Blocked Users
-      match /blocks/{targetId} {
-        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
-          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if isVerifiedUser() && isValidId(userId)
-          && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+        allow update: if isVerifiedUser() && isValidUid(userId) && isValidUid(targetId)
           && isOwner(userId)
-          && isValidBlock(incoming(), userId, targetId)
+          && isValidSwipe(incoming(), userId, targetId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().targetId == existing().targetId
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-        allow update: if false;
-        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && !isBlockedEitherWay(userId, targetId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['action', 'createdAt']);
+        allow delete: if isVerifiedUser() && isValidUid(userId) && isValidUid(targetId)
           && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
       }
 
       // Subcollection: Emergency Contacts
       match /emergencyContacts/{contactId} {
-        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(contactId)
+        allow get: if isVerifiedUser() && isValidUid(userId) && isValidId(contactId)
           && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if isVerifiedUser() && isValidId(userId)
+        allow list: if isVerifiedUser() && isValidUid(userId)
           && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(contactId)
+        allow create: if isVerifiedUser() && isValidUid(userId) && isValidId(contactId)
           && isOwner(userId)
           && isValidEmergencyContact(incoming(), userId, contactId)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
         allow update: if false;
-        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(contactId)
+        allow delete: if isVerifiedUser() && isValidUid(userId) && isValidId(contactId)
           && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
       }
     }
 
+    // Collection: Bidirectional Blocks
+    match /blocks/{blockId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(blockId) && (
+        (resource == null && isCompoundFirstPartOwner(blockId))
+        || (resource != null && (existing().blockerUid == request.auth.uid || existing().blockedUid == request.auth.uid))
+      );
+      allow list: if isVerifiedUser()
+        && (existing().blockerUid == request.auth.uid || existing().blockedUid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidCompoundId(blockId)
+        && isValidBlock(incoming(), blockId)
+        && incoming().blockerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().blockedUid));
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidCompoundId(blockId)
+        && resource != null
+        && existing().blockerUid == request.auth.uid;
+    }
+
     // Collection: Likes
     match /likes/{likeId} {
-      allow get: if isVerifiedUser() && isValidCompoundId(likeId)
-        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow get: if isVerifiedUser() && isValidCompoundId(likeId) && (
+        (resource == null && isCompoundParticipant(likeId))
+        || (resource != null && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid))
+      );
       allow list: if isVerifiedUser()
         && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidCompoundId(likeId)
         && isValidLike(incoming(), likeId)
         && incoming().fromUid == request.auth.uid
-        && incoming().status == 'pending'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+        && !isBlockedEitherWay(incoming().fromUid, incoming().toUid)
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid))
+        && (
+          incoming().status == 'pending'
+          || (
+            incoming().status == 'matched'
+            && exists(/databases/$(database)/documents/likes/$(incoming().toUid + '_' + incoming().fromUid))
+            && get(/databases/$(database)/documents/likes/$(incoming().toUid + '_' + incoming().fromUid)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().toUid + '_' + incoming().fromUid)).data.status == 'matched'
+            && existsAfter(/databases/$(database)/documents/matches/$(canonicalMatchId(incoming().fromUid, incoming().toUid)))
+          )
+        );
       allow update: if isVerifiedUser()
         && isValidCompoundId(likeId)
         && isValidLike(incoming(), likeId)
         && existing().status == 'pending'
         && existing().toUid == request.auth.uid
-        && incoming().status in ['matched', 'passed']
+        && !isBlockedEitherWay(existing().fromUid, existing().toUid)
         && incoming().id == existing().id
         && incoming().fromUid == existing().fromUid
         && incoming().toUid == existing().toUid
         && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          incoming().status == 'passed'
+          || (
+            incoming().status == 'matched'
+            && existsAfter(/databases/$(database)/documents/matches/$(canonicalMatchId(existing().fromUid, existing().toUid)))
+            && getAfter(/databases/$(database)/documents/likes/$(existing().toUid + '_' + existing().fromUid)).data.fromUid == existing().toUid
+            && getAfter(/databases/$(database)/documents/likes/$(existing().toUid + '_' + existing().fromUid)).data.toUid == existing().fromUid
+            && getAfter(/databases/$(database)/documents/likes/$(existing().toUid + '_' + existing().fromUid)).data.status == 'matched'
+          )
+        );
       allow delete: if isVerifiedUser()
         && isValidCompoundId(likeId)
+        && resource != null
         && existing().fromUid == request.auth.uid
         && existing().status == 'pending';
     }
 
-    // Collection: Matches
+    // Collection: Matches (Requires Mutual Consent & No Blocks)
     match /matches/{matchId} {
-      allow get: if isVerifiedUser() && isValidCompoundId(matchId)
-        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+      allow get: if isVerifiedUser() && isValidCompoundId(matchId) && (
+        (resource == null && isCompoundParticipant(matchId))
+        || (resource != null && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid))
+      );
       allow list: if isVerifiedUser()
         && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidCompoundId(matchId)
         && isValidMatch(incoming(), matchId)
         && (incoming().uidA == request.auth.uid || incoming().uidB == request.auth.uid)
+        && incoming().lastMessageText == ''
+        && incoming().lastMessageSenderId == ''
+        && incoming().unreadA == 0
+        && incoming().unreadB == 0
         && incoming().matchedAt == request.time
         && incoming().updatedAt == request.time
+        && !isBlockedEitherWay(incoming().uidA, incoming().uidB)
         && exists(/databases/$(database)/documents/publicProfiles/$(incoming().uidA))
         && exists(/databases/$(database)/documents/publicProfiles/$(incoming().uidB))
         && (
-          (incoming().uidA == request.auth.uid && exists(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + request.auth.uid)))
-          || (incoming().uidB == request.auth.uid && exists(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + request.auth.uid)))
+          (
+            incoming().uidA == request.auth.uid
+            && exists(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + incoming().uidA))
+            && get(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + incoming().uidA)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + incoming().uidA)).data.status == 'matched'
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + incoming().uidB)).data.fromUid == incoming().uidA
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + incoming().uidB)).data.toUid == incoming().uidB
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + incoming().uidB)).data.status == 'matched'
+          )
+          || (
+            incoming().uidB == request.auth.uid
+            && exists(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + incoming().uidB))
+            && get(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + incoming().uidB)).data.status == 'pending'
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + incoming().uidB)).data.status == 'matched'
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + incoming().uidA)).data.fromUid == incoming().uidB
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + incoming().uidA)).data.toUid == incoming().uidA
+            && getAfter(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + incoming().uidA)).data.status == 'matched'
+          )
         );
       allow update: if isVerifiedUser()
         && isValidCompoundId(matchId)
         && isValidMatch(incoming(), matchId)
         && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid)
+        && !isBlockedEitherWay(existing().uidA, existing().uidB)
         && incoming().id == existing().id
         && incoming().uidA == existing().uidA
         && incoming().uidB == existing().uidB
@@ -456,30 +552,52 @@ service cloud.firestore {
         && (
           // Action 1: Update chat theme
           incoming().diff(existing()).affectedKeys().hasOnly(['chatThemeId', 'updatedAt'])
-          // Action 2: Send message metadata update
-          || incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadA', 'unreadB', 'updatedAt'])
-          // Action 3: Mark read
-          || incoming().diff(existing()).affectedKeys().hasOnly(['unreadA', 'unreadB', 'updatedAt'])
+          // Action 2: Send message metadata update (sender increments only partner's unread count)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadA', 'unreadB', 'updatedAt'
+            ])
+            && incoming().lastMessageSenderId == request.auth.uid
+            && incoming().lastMessageAt == request.time
+            && (
+              (request.auth.uid == existing().uidA && incoming().unreadA == existing().unreadA && incoming().unreadB == existing().unreadB + 1)
+              || (request.auth.uid == existing().uidB && incoming().unreadB == existing().unreadB && incoming().unreadA == existing().unreadA + 1)
+            )
+          )
+          // Action 3: Participant marks only their own unread count as read
+          || (
+            request.auth.uid == existing().uidA
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unreadA', 'updatedAt'])
+            && incoming().unreadA == 0
+          )
+          || (
+            request.auth.uid == existing().uidB
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unreadB', 'updatedAt'])
+            && incoming().unreadB == 0
+          )
         );
       allow delete: if isVerifiedUser() && isValidCompoundId(matchId)
+        && resource != null
         && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
 
       // Subcollection: Chat Messages (Master Gate on /matches/{matchId})
       match /messages/{messageId} {
         allow get: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
-          && isMatchParticipant(matchId);
+          && isActiveMatchParticipant(matchId);
         allow list: if isVerifiedUser() && isValidCompoundId(matchId)
-          && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+          && isActiveMatchParticipant(matchId);
         allow create: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
           && isValidMessage(incoming(), matchId, messageId)
+          && isActiveMatchParticipant(matchId)
           && incoming().senderId == request.auth.uid
+          && incoming().read == false
+          && incoming().reactions.size() == 0
           && incoming().createdAt == request.time
           && incoming().uidA == get(/databases/$(database)/documents/matches/$(matchId)).data.uidA
-          && incoming().uidB == get(/databases/$(database)/documents/matches/$(matchId)).data.uidB
-          && (incoming().uidA == request.auth.uid || incoming().uidB == request.auth.uid);
+          && incoming().uidB == get(/databases/$(database)/documents/matches/$(matchId)).data.uidB;
         allow update: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
           && isValidMessage(incoming(), matchId, messageId)
-          && isMatchParticipant(matchId)
+          && isActiveMatchParticipant(matchId)
           && incoming().id == existing().id
           && incoming().matchId == existing().matchId
           && incoming().uidA == existing().uidA
@@ -497,7 +615,7 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
           );
         allow delete: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
-          && isMatchParticipant(matchId);
+          && isActiveMatchParticipant(matchId);
       }
     }
 

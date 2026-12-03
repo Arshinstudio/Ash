@@ -8,7 +8,7 @@
         "id": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "name": {
           "type": "string",
@@ -84,13 +84,13 @@
     },
     "PrivateUser": {
       "title": "Private User Account",
-      "description": "Owner-only private user account settings, email, preferences, and quota counters.",
+      "description": "Owner-only private user account settings, email, preferences, and quota counters. isPremium and premiumPlan are server-immutable until verified payment processing.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "email": {
           "type": "string",
@@ -151,12 +151,12 @@
         "ownerId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "targetId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "action": {
           "type": "string",
@@ -170,26 +170,31 @@
       "required": ["ownerId", "targetId", "action", "createdAt"]
     },
     "BlockRecord": {
-      "title": "Block Record",
-      "description": "Owner-only record of a blocked profile.",
+      "title": "Bidirectional Block Record",
+      "description": "Top-level block record readable by both blocker and blocked user so rules enforce blocking in both directions.",
       "type": "object",
       "properties": {
-        "ownerId": {
+        "id": {
           "type": "string",
-          "maxLength": 128,
+          "maxLength": 257,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "targetId": {
+        "blockerUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
+        },
+        "blockedUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["ownerId", "targetId", "createdAt"]
+      "required": ["id", "blockerUid", "blockedUid", "createdAt"]
     },
     "EmergencyContactRecord": {
       "title": "Emergency Contact",
@@ -204,7 +209,7 @@
         "ownerId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "name": {
           "type": "string",
@@ -234,18 +239,18 @@
       "properties": {
         "id": {
           "type": "string",
-          "maxLength": 256,
+          "maxLength": 257,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "fromUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "toUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "type": {
           "type": "string",
@@ -268,23 +273,23 @@
     },
     "MatchConversationDoc": {
       "title": "Match Conversation",
-      "description": "Mutual match between two real users.",
+      "description": "Mutual match between two real users created atomically with mutual consent.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "maxLength": 256,
+          "maxLength": 257,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "uidA": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "uidB": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "chatThemeId": {
           "type": "string",
@@ -343,23 +348,23 @@
         },
         "matchId": {
           "type": "string",
-          "maxLength": 256,
+          "maxLength": 257,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "uidA": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "uidB": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "senderId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "content": {
           "type": "string",
@@ -416,7 +421,7 @@
         "creatorId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "title": {
           "type": "string",
@@ -492,12 +497,12 @@
         "reporterUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "targetUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9\\-]+$"
         },
         "reason": {
           "type": "string",
@@ -525,13 +530,13 @@
       "schema": { "$ref": "#/entities/SwipeRecord" },
       "description": "Owner-only swipe history."
     },
-    "/users/{userId}/blocks/{targetId}": {
-      "schema": { "$ref": "#/entities/BlockRecord" },
-      "description": "Owner-only blocked user IDs."
-    },
     "/users/{userId}/emergencyContacts/{contactId}": {
       "schema": { "$ref": "#/entities/EmergencyContactRecord" },
       "description": "Owner-only trusted emergency contacts."
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockRecord" },
+      "description": "Bidirectional user blocks enforced across profiles, likes, matches, and chat."
     },
     "/likes/{likeId}": {
       "schema": { "$ref": "#/entities/LikeInteraction" },
