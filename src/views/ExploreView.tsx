@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Compass, Heart, MapPin, SlidersHorizontal, Trophy } from 'lucide-react';
+import { SmartImage } from '../components/SmartImage';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { getDiscoverableProfiles, getTopPicks } from '../services/firestoreDating';
 import { EXPLORE_LOCATION_HUBS } from '../data/locations';
-import type { UserProfile } from '../types/dating';
+import type { RelationshipIntention, UserProfile } from '../types/dating';
 
 interface ExploreViewProps {
   mode: 'explore' | 'topPicks';
@@ -25,6 +26,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState<'recent' | 'distance' | 'newest'>('recent');
   const [gender, setGender] = useState<'everyone' | 'women' | 'men'>('everyone');
+  const [intention, setIntention] = useState<RelationshipIntention>('');
   const [city, setCity] = useState<string>('All Locations');
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
 
@@ -46,6 +48,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             : await getDiscoverableProfiles(user, {
                 sortBy,
                 gender,
+                intention,
                 city,
                 country: '',
                 state: '',
@@ -60,7 +63,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     return () => {
       active = false;
     };
-  }, [user, mode, sortBy, gender, city]);
+  }, [user, mode, sortBy, gender, intention, city]);
 
   return (
     <div className="flex flex-col h-full w-full max-w-3xl mx-auto px-4 pt-4 pb-6">
@@ -91,7 +94,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               {mode === 'topPicks'
                 ? 'Standout profiles across India & the global community'
-                : 'Browse profiles by city, activity, and distance'}
+                : 'Browse genuine profiles by city, intention, and distance'}
             </p>
           </div>
         </div>
@@ -117,10 +120,28 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 {s === 'recent' ? 'Active Now' : s === 'distance' ? 'Closest' : 'Newest'}
               </button>
             ))}
+
+            <select
+              value={intention}
+              onChange={(e) => setIntention(e.target.value as RelationshipIntention)}
+              className={`ml-auto px-3 py-1.5 rounded-xl text-xs font-bold border outline-none ${
+                isDark
+                  ? 'bg-[#1A1A2E] border-[#3A3A5C] text-white'
+                  : 'bg-white border-[#E8EAF6] text-[#1A1A2E]'
+              }`}
+            >
+              <option value="">Any Intention</option>
+              <option value="long-term">Long-term</option>
+              <option value="serious">Serious</option>
+              <option value="marriage">Marriage</option>
+              <option value="casual">Casual</option>
+              <option value="friends">Friends</option>
+            </select>
+
             <select
               value={gender}
               onChange={(e) => setGender(e.target.value as 'everyone' | 'women' | 'men')}
-              className={`ml-auto px-3 py-1.5 rounded-xl text-xs font-bold border outline-none ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border outline-none ${
                 isDark
                   ? 'bg-[#1A1A2E] border-[#3A3A5C] text-white'
                   : 'bg-white border-[#E8EAF6] text-[#1A1A2E]'
@@ -188,7 +209,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   key={p.id}
                   className="relative h-64 rounded-2xl overflow-hidden shadow-md group bg-[#1A1A2E]"
                 >
-                  <img
+                  <SmartImage
                     src={p.photoURL}
                     alt={p.name}
                     onClick={() => onViewProfile(p)}

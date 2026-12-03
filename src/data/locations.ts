@@ -552,3 +552,39 @@ export function calculateApproxCityDistanceKm(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c);
 }
+
+export function findNearestKnownCity(
+  lat: number,
+  lng: number
+): { country: string; state: string; city: string; distanceKm: number } | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  let best: { country: string; state: string; city: string; distanceKm: number } | null = null;
+
+  for (const country of LOCATION_DIRECTORY) {
+    for (const state of country.states) {
+      for (const city of state.cities) {
+        const dLat = toRad(city.lat - lat);
+        const dLng = toRad(city.lng - lng);
+        const a =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(toRad(lat)) *
+            Math.cos(toRad(city.lat)) *
+            Math.sin(dLng / 2) *
+            Math.sin(dLng / 2);
+        const dist = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+        if (!best || dist < best.distanceKm) {
+          best = {
+            country: country.name,
+            state: state.name,
+            city: city.name,
+            distanceKm: dist,
+          };
+        }
+      }
+    }
+  }
+  return best;
+}
+

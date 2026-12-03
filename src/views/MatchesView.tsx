@@ -9,8 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { SmartImage } from '../components/SmartImage';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { getTierEntitlements } from '../utils/validation';
 import type { MatchConversation, ReceivedLike, UserProfile } from '../types/dating';
 
 interface MatchesViewProps {
@@ -47,9 +50,12 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
 }) => {
   const { user } = useAuth();
   const { isDark } = useTheme();
+  const { t } = useLanguage();
   const [tab, setTab] = useState<'conversations' | 'likes'>('conversations');
   const [query, setQuery] = useState('');
   const [confirmUnmatch, setConfirmUnmatch] = useState<MatchConversation | null>(null);
+
+  const canSeeLikes = getTierEntitlements(user?.membershipTier).canSeeLikes;
 
   const filteredMatches = matches.filter((m) =>
     m.otherUser.name.toLowerCase().includes(query.trim().toLowerCase())
@@ -62,10 +68,10 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
         className="rounded-3xl p-5 text-white shadow-lg mb-4"
         style={{ background: 'linear-gradient(135deg, #F43F5E 0%, #EC4899 100%)' }}
       >
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight">
-              {tab === 'likes' ? 'People Who Liked You' : 'Your Conversations'}
+              {tab === 'likes' ? t('matches.likesTitle') : t('matches.title')}
             </h1>
             <p className="text-sm text-white/85 mt-0.5">
               {tab === 'likes'
@@ -83,7 +89,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
               }`}
             >
               <Heart className="w-3.5 h-3.5 fill-current" />
-              <span>Matches</span>
+              <span>{t('matches.tabMatches')}</span>
             </button>
             <button
               type="button"
@@ -93,7 +99,9 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
               }`}
             >
               <Star className="w-3.5 h-3.5 fill-current" />
-              <span>Likes ({receivedLikes.length})</span>
+              <span>
+                {t('matches.tabLikes')} ({receivedLikes.length})
+              </span>
             </button>
           </div>
         </div>
@@ -105,7 +113,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
           <Search className="w-4 h-4 text-[#9CA3C0] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search matches by name..."
+            placeholder={t('matches.searchPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className={`w-full pl-10 pr-4 py-2.5 rounded-2xl border text-sm outline-none focus:ring-2 focus:ring-[#EC4899] ${
@@ -140,9 +148,9 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
               }`}
             >
               <Heart className="w-12 h-12 mx-auto mb-3 text-[#EC4899]/60" />
-              <h3 className="text-lg font-bold mb-1">No matches found</h3>
+              <h3 className="text-lg font-bold mb-1">{t('matches.none')}</h3>
               <p className={`text-sm ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-                Keep swiping in Discover to spark new connections!
+                {t('matches.keepSwiping')}
               </p>
             </div>
           ) : (
@@ -160,7 +168,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                   onClick={() => onViewProfile(match.otherUser)}
                   className="relative shrink-0 cursor-pointer group"
                 >
-                  <img
+                  <SmartImage
                     src={match.otherUser.photoURL}
                     alt={match.otherUser.name}
                     className="w-16 h-16 rounded-2xl object-cover group-hover:opacity-90 transition"
@@ -239,7 +247,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
           )
         ) : (
           <div className="space-y-3">
-            {!user?.isPremium && receivedLikes.length > 0 && (
+            {!canSeeLikes && receivedLikes.length > 0 && (
               <div
                 className="rounded-2xl p-4 text-white flex items-center justify-between gap-3 shadow-md"
                 style={{ background: 'linear-gradient(135deg, #F59E0B 0%, #F97316 100%)' }}
@@ -249,7 +257,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                   <div>
                     <p className="text-sm font-extrabold">See Everyone Who Liked You</p>
                     <p className="text-xs text-white/90">
-                      Upgrade to Premium to reveal full profiles & match instantly.
+                      ASH Premium reveals full profiles &amp; lets you match instantly.
                     </p>
                   </div>
                 </div>
@@ -258,7 +266,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                   onClick={onOpenPremium}
                   className="px-3.5 py-2 rounded-xl bg-white text-[#F97316] text-xs font-extrabold shrink-0 cursor-pointer shadow"
                 >
-                  Unlock
+                  View Plans
                 </button>
               </div>
             )}
@@ -274,12 +282,12 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                 <Star className="w-12 h-12 mx-auto mb-3 text-[#FFD700]" />
                 <h3 className="text-lg font-bold mb-1">All caught up!</h3>
                 <p className={`text-sm ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-                  When new people like or super-like your profile, they will appear right here.
+                  When genuine members like or super-like your profile, they appear here.
                 </p>
               </div>
             ) : (
               receivedLikes.map((like) => {
-                const isBlurred = !user?.isPremium;
+                const isBlurred = !canSeeLikes;
                 return (
                   <div
                     key={like.id}
@@ -290,7 +298,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                     }`}
                   >
                     <div className="relative shrink-0">
-                      <img
+                      <SmartImage
                         src={like.user.photoURL}
                         alt={isBlurred ? 'Admirer' : like.user.name}
                         className={`w-16 h-16 rounded-2xl object-cover ${
@@ -307,7 +315,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-base">
-                          {isBlurred ? 'Someone nearby' : `${like.user.name}, ${like.user.age}`}
+                          {isBlurred ? 'Someone interested' : `${like.user.name}, ${like.user.age}`}
                         </span>
                         {like.type === 'superlike' && (
                           <span className="px-2 py-0.5 rounded-full bg-[#4ECDC4]/15 text-[#2DB5AA] text-[11px] font-bold">
@@ -316,9 +324,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                         )}
                       </div>
                       <p className={`text-xs mt-0.5 ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-                        {isBlurred
-                          ? 'Upgrade to reveal profile & bio'
-                          : like.user.bio}
+                        {isBlurred ? 'ASH Premium required to reveal profile & bio' : like.user.bio}
                       </p>
                     </div>
 
@@ -329,7 +335,7 @@ export const MatchesView: React.FC<MatchesViewProps> = ({
                         className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shadow cursor-pointer"
                         style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
                       >
-                        Reveal
+                        Plans
                       </button>
                     ) : (
                       <div className="flex items-center gap-2">

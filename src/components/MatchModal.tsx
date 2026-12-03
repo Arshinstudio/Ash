@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { Heart, MessageCircle, Sparkles } from 'lucide-react';
+import { SmartImage } from './SmartImage';
 import type { MatchConversation } from '../types/dating';
 
 interface MatchModalProps {
@@ -38,7 +39,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
         </p>
 
         <div className="flex items-center justify-center gap-4 mb-8 relative">
-          <img
+          <SmartImage
             src={currentUserPhoto}
             alt="You"
             className="w-28 h-28 rounded-full object-cover border-4 border-white shadow-xl -rotate-6"
@@ -46,7 +47,7 @@ export const MatchModal: React.FC<MatchModalProps> = ({
           <div className="w-12 h-12 rounded-full bg-white text-[#F43F5E] flex items-center justify-center shadow-lg z-10 -mx-5">
             <Heart className="w-6 h-6 fill-current" />
           </div>
-          <img
+          <SmartImage
             src={match.otherUser.photoURL}
             alt={match.otherUser.name}
             className="w-28 h-28 rounded-full object-cover border-4 border-white shadow-xl rotate-6"

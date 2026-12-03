@@ -3,23 +3,33 @@ import {
   ArrowLeft,
   CalendarClock,
   Check,
+  CheckCheck,
   Image as ImageIcon,
+  Loader2,
   Palette,
   Send,
   ShieldAlert,
   SmilePlus,
   Sparkles,
+  Upload,
+  UserMinus,
 } from 'lucide-react';
+import { SmartImage } from '../components/SmartImage';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   markMatchRead,
+  saveUploadedPhotoAsset,
   sendChatMessage,
+  setTypingStatus,
   subscribeMatchMessages,
+  subscribeTypingStatus,
   toggleMessageReaction,
   updateChatTheme,
 } from '../services/firestoreDating';
 import { CHAT_THEMES, REACTION_EMOJIS } from '../theme/tokens';
+import { processAndValidatePhotoFile } from '../utils/imageProcessor';
+import { getTierEntitlements } from '../utils/validation';
 import type { ChatMessage, MatchConversation, UserProfile } from '../types/dating';
 
 interface ChatViewProps {
@@ -27,6 +37,7 @@ interface ChatViewProps {
   onBack: () => void;
   onViewProfile: (profile: UserProfile) => void;
   onReportUser: (profile: UserProfile) => void;
+  onUnmatch?: (matchId: string) => Promise<void>;
   onConversationUpdated: () => void;
 }
 
@@ -41,6 +52,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onBack,
   onViewProfile,
   onReportUser,
+  onUnmatch,
   onConversationUpdated,
 }) => {
   const { user } = useAuth();
@@ -49,62 +61,101 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [themeId, setThemeId] = useState<string>(match.chatThemeId || 'default');
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
+  const [partnerTyping, setPartnerTyping] = useState(false);
+  const [connectionEnded, setConnectionEnded] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [imageUrlInput, setImageUrlInput] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [showScheduler, setShowScheduler] = useState(false);
   const [scheduledTime, setScheduledTime] = useState('Tonight at 8:00 PM');
   const [reactingMessageId, setReactingMessageId] = useState<string | null>(null);
+  const [confirmUnmatch, setConfirmUnmatch] = useState(false);
+
   const endRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onConversationUpdatedRef = useRef(onConversationUpdated);
   onConversationUpdatedRef.current = onConversationUpdated;
 
   const activeTheme = CHAT_THEMES[themeId] || CHAT_THEMES.default;
+  const entitlements = getTierEntitlements(user?.membershipTier);
 
   useEffect(() => {
     if (!user) return;
     setLoading(true);
+    setConnectionEnded(false);
     setThemeId(match.chatThemeId || 'default');
 
-    void markMatchRead(match.matchId, user.id).then(() => {
-      onConversationUpdatedRef.current();
-    });
+    const unsubMsgs = subscribeMatchMessages(
+      match.matchId,
+      (msgs) => {
+        setMessages(msgs);
+        setLoading(false);
+        const unreadPartnerIds = msgs
+          .filter((m) => m.senderId !== user.id && !m.read)
+          .map((m) => m.id);
+        const sendReceipts = user.preferences.privacy?.showReadReceipts !== false;
+        void markMatchRead(match.matchId, user.id, unreadPartnerIds, sendReceipts).then(() => {
+          onConversationUpdatedRef.current();
+        });
+      },
+      () => {
+        setLoading(false);
+        setConnectionEnded(true);
+      }
+    );
 
-    const unsub = subscribeMatchMessages(match.matchId, (msgs) => {
-      setMessages(msgs);
-      setLoading(false);
-    });
+    const unsubTyping = subscribeTypingStatus(match.matchId, match.otherUser.id, setPartnerTyping);
 
     return () => {
-      unsub();
+      unsubMsgs();
+      unsubTyping();
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      void setTypingStatus(match.matchId, user.id, false);
     };
-  }, [match.matchId, match.chatThemeId, user]);
+  }, [match.matchId, match.chatThemeId, match.otherUser.id, user]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, partnerTyping]);
+
+  const handleTextChange = (nextVal: string) => {
+    setText(nextVal);
+    if (!user || connectionEnded) return;
+    void setTypingStatus(match.matchId, user.id, nextVal.trim().length > 0);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => {
+      void setTypingStatus(match.matchId, user.id, false);
+    }, 3500);
+  };
 
   const sendTextMessage = async (content: string, scheduledFor?: string) => {
-    if (!content.trim() || !user) return;
+    if (!content.trim() || !user || connectionEnded) return;
     const trimmed = content.trim();
     setText('');
+    setChatError(null);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     try {
-      await sendChatMessage(match.matchId, user.id, match.otherUser.id, {
+      await sendChatMessage(match.matchId, user.id, match.otherUser.id, user.name, {
         content: trimmed,
         type: 'text',
         scheduledFor,
       });
       onConversationUpdated();
-    } catch {
+    } catch (err) {
       setText(trimmed);
+      setChatError(err instanceof Error ? err.message : 'Unable to send message.');
     }
   };
 
-  const handleSendImage = async (e: React.FormEvent) => {
+  const handleSendImageUrl = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!imageUrlInput.trim() || !user) return;
+    if (!imageUrlInput.trim() || !user || connectionEnded) return;
+    setChatError(null);
     try {
-      await sendChatMessage(match.matchId, user.id, match.otherUser.id, {
+      await sendChatMessage(match.matchId, user.id, match.otherUser.id, user.name, {
         content: 'Sent a photo',
         type: 'image',
         imageUrl: imageUrlInput.trim(),
@@ -112,8 +163,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setImageUrlInput('');
       setShowImagePrompt(false);
       onConversationUpdated();
-    } catch {
-      // ignore
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Invalid image URL.');
+    }
+  };
+
+  const handleUploadChatImage = async (file: File) => {
+    if (!user || connectionEnded) return;
+    setChatError(null);
+    setUploadingImage(true);
+    try {
+      const processed = await processAndValidatePhotoFile(file);
+      const assetRef = await saveUploadedPhotoAsset(user.id, processed);
+      await sendChatMessage(match.matchId, user.id, match.otherUser.id, user.name, {
+        content: 'Sent a photo',
+        type: 'image',
+        imageUrl: assetRef,
+      });
+      setShowImagePrompt(false);
+      onConversationUpdated();
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Image upload failed.');
+    } finally {
+      setUploadingImage(false);
     }
   };
 
@@ -128,6 +200,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   const handleSelectTheme = async (id: string) => {
+    if (id !== 'default' && !entitlements.hasAllChatThemes) {
+      setChatError('Custom chat themes require ASH Premium.');
+      return;
+    }
     setThemeId(id);
     setShowThemes(false);
     await updateChatTheme(match.matchId, id);
@@ -163,7 +239,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
           >
             <div className="relative shrink-0">
-              <img
+              <SmartImage
                 src={match.otherUser.photoURL}
                 alt={match.otherUser.name}
                 className="w-10 h-10 rounded-full object-cover"
@@ -182,7 +258,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 )}
               </div>
               <p className="text-xs text-[#6B7194]">
-                {match.otherUser.isOnline ? 'Online now' : 'Recently active'}
+                {partnerTyping ? (
+                  <span className="text-[#4ECDC4] font-semibold">Typing...</span>
+                ) : match.otherUser.isOnline ? (
+                  'Online now'
+                ) : (
+                  'Recently active'
+                )}
               </p>
             </div>
           </button>
@@ -199,6 +281,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
           >
             <Palette className="w-4 h-4" style={{ color: activeTheme.accentHex }} />
           </button>
+          {onUnmatch && (
+            <button
+              type="button"
+              onClick={() => setConfirmUnmatch(true)}
+              title="Unmatch"
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-[#F59E0B] cursor-pointer transition ${
+                isDark ? 'hover:bg-[#232342]' : 'hover:bg-[#FEF3C7]'
+              }`}
+            >
+              <UserMinus className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onReportUser(match.otherUser)}
@@ -239,9 +333,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       )}
 
+      {chatError && (
+        <div className="mx-4 mt-2 p-2.5 rounded-xl bg-[#FF6B6B]/15 border border-[#FF6B6B]/40 text-[#FF6B6B] text-xs font-medium">
+          {chatError}
+        </div>
+      )}
+
       {/* Messages List */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-        {loading ? (
+        {connectionEnded ? (
+          <div className="text-center py-10 text-sm text-[#FF6B6B]">
+            This match is no longer active. Messaging has been disabled.
+          </div>
+        ) : loading ? (
           <div className="text-center py-10 text-sm text-[#6B7194]">Loading conversation...</div>
         ) : messages.length === 0 ? (
           <div className="text-center py-10 text-sm text-[#6B7194]">
@@ -269,7 +373,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     style={isOwn ? { background: activeTheme.myBubbleStyle } : undefined}
                   >
                     {msg.type === 'image' && msg.imageUrl && (
-                      <img
+                      <SmartImage
                         src={msg.imageUrl}
                         alt="Shared"
                         className="rounded-xl mb-2 max-h-56 w-full object-cover"
@@ -288,6 +392,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           minute: '2-digit',
                         })}
                       </span>
+                      {isOwn &&
+                        (msg.read ? (
+                          <span className="inline-flex items-center gap-0.5 text-[#4ECDC4]">
+                            <CheckCheck className="w-3 h-3" />
+                            <span>Read</span>
+                          </span>
+                        ) : (
+                          <Check className="w-3 h-3 opacity-80" />
+                        ))}
                     </div>
                   </div>
 
@@ -348,54 +461,97 @@ export const ChatView: React.FC<ChatViewProps> = ({
             );
           })
         )}
+
+        {partnerTyping && (
+          <div className="flex items-start">
+            <div
+              className={`px-4 py-2 rounded-2xl text-xs font-medium border ${
+                isDark
+                  ? 'bg-[#232342] border-[#3A3A5C] text-[#9B9BC0]'
+                  : 'bg-white border-[#E8EAF6] text-[#6B7194]'
+              }`}
+            >
+              {match.otherUser.name} is typing...
+            </div>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 
       {/* Quick Icebreakers */}
-      <div className="px-4 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
-        <Sparkles className="w-3.5 h-3.5 text-[#6C63FF] shrink-0" />
-        {ICEBREAKERS.map((q) => (
-          <button
-            key={q}
-            type="button"
-            onClick={() => void sendTextMessage(q)}
-            className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition cursor-pointer ${
-              isDark
-                ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#F0F0FF] hover:border-[#6C63FF]'
-                : 'bg-white/90 border-[#E8EAF6] text-[#6B7194] hover:text-[#6C63FF]'
-            }`}
-          >
-            {q}
-          </button>
-        ))}
-      </div>
+      {!connectionEnded && (
+        <div className="px-4 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <Sparkles className="w-3.5 h-3.5 text-[#6C63FF] shrink-0" />
+          {ICEBREAKERS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => void sendTextMessage(q)}
+              className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition cursor-pointer ${
+                isDark
+                  ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#F0F0FF] hover:border-[#6C63FF]'
+                  : 'bg-white/90 border-[#E8EAF6] text-[#6B7194] hover:text-[#6C63FF]'
+              }`}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {/* Image / Scheduler Popovers */}
+      {/* Image Upload / URL Popover */}
       {showImagePrompt && (
-        <form
-          onSubmit={handleSendImage}
-          className={`mx-4 mb-2 p-3 rounded-2xl border flex gap-2 ${
+        <div
+          className={`mx-4 mb-2 p-3 rounded-2xl border space-y-2 ${
             isDark ? 'bg-[#1A1A2E] border-[#3A3A5C]' : 'bg-white border-[#E8EAF6]'
           }`}
         >
           <input
-            type="url"
-            required
-            maxLength={500}
-            placeholder="Paste image URL to send..."
-            value={imageUrlInput}
-            onChange={(e) => setImageUrlInput(e.target.value)}
-            className={`flex-1 px-3 py-2 rounded-xl text-xs border outline-none ${
-              isDark ? 'bg-[#232342] border-[#3A3A5C] text-white' : 'bg-[#F5F6FF] border-[#E8EAF6]'
-            }`}
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleUploadChatImage(f);
+            }}
           />
-          <button
-            type="submit"
-            className="px-3 py-2 rounded-xl bg-[#6C63FF] text-white text-xs font-bold cursor-pointer"
-          >
-            Send
-          </button>
-        </form>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={uploadingImage}
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3 py-2 rounded-xl bg-[#4ECDC4]/15 text-[#2DB5AA] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              {uploadingImage ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              <span>{uploadingImage ? 'Uploading...' : 'Upload Photo from Device'}</span>
+            </button>
+          </div>
+          <form onSubmit={handleSendImageUrl} className="flex gap-2">
+            <input
+              type="url"
+              required
+              maxLength={500}
+              placeholder="Or paste safe HTTPS image URL..."
+              value={imageUrlInput}
+              onChange={(e) => setImageUrlInput(e.target.value)}
+              className={`flex-1 px-3 py-2 rounded-xl text-xs border outline-none ${
+                isDark ? 'bg-[#232342] border-[#3A3A5C] text-white' : 'bg-[#F5F6FF] border-[#E8EAF6]'
+              }`}
+            />
+            <button
+              type="submit"
+              className="px-3 py-2 rounded-xl bg-[#6C63FF] text-white text-xs font-bold cursor-pointer"
+            >
+              Send
+            </button>
+          </form>
+        </div>
       )}
 
       {showScheduler && (
@@ -425,7 +581,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }}
             className="px-3 py-2 rounded-xl bg-[#4ECDC4] text-white text-xs font-bold cursor-pointer"
           >
-            Schedule Message
+            Add Date Note
           </button>
         </div>
       )}
@@ -442,27 +598,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
       >
         <button
           type="button"
+          disabled={connectionEnded}
           onClick={() => setShowImagePrompt((p) => !p)}
-          title="Send Image URL"
-          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#6C63FF] hover:bg-[#6C63FF]/10 cursor-pointer"
+          title="Share Photo"
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#6C63FF] hover:bg-[#6C63FF]/10 cursor-pointer disabled:opacity-40"
         >
           <ImageIcon className="w-5 h-5" />
         </button>
         <button
           type="button"
+          disabled={connectionEnded}
           onClick={() => setShowScheduler((p) => !p)}
-          title="Schedule Message"
-          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#4ECDC4] hover:bg-[#4ECDC4]/10 cursor-pointer"
+          title="Add Date Reminder Note"
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-[#4ECDC4] hover:bg-[#4ECDC4]/10 cursor-pointer disabled:opacity-40"
         >
           <CalendarClock className="w-5 h-5" />
         </button>
 
         <input
           type="text"
+          disabled={connectionEnded}
           maxLength={2000}
           placeholder={`Message ${match.otherUser.name}...`}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value)}
           className={`flex-1 px-4 py-2.5 rounded-2xl text-sm border outline-none focus:ring-2 focus:ring-[#6C63FF] ${
             isDark
               ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
@@ -472,13 +631,50 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         <button
           type="submit"
-          disabled={!text.trim()}
+          disabled={!text.trim() || connectionEnded}
           className="w-10 h-10 rounded-2xl text-white flex items-center justify-center shadow cursor-pointer disabled:opacity-40 transition"
           style={{ background: activeTheme.myBubbleStyle }}
         >
           <Send className="w-4 h-4" />
         </button>
       </form>
+
+      {/* Unmatch Confirmation */}
+      {confirmUnmatch && onUnmatch && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div
+            className={`w-full max-w-sm rounded-3xl p-6 shadow-2xl ${
+              isDark ? 'bg-[#1A1A2E] text-white border border-[#3A3A5C]' : 'bg-white text-[#1A1A2E]'
+            }`}
+          >
+            <h3 className="text-lg font-extrabold mb-2">Unmatch {match.otherUser.name}?</h3>
+            <p className={`text-sm mb-5 ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
+              This permanently removes the match and closes your conversation.
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmUnmatch(false)}
+                className={`flex-1 py-2.5 rounded-xl font-semibold text-sm border cursor-pointer ${
+                  isDark ? 'border-[#3A3A5C]' : 'border-[#E8EAF6]'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onUnmatch(match.matchId);
+                  setConfirmUnmatch(false);
+                }}
+                className="flex-1 py-2.5 rounded-xl font-bold text-sm text-white bg-[#FF6B6B] cursor-pointer"
+              >
+                Unmatch
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

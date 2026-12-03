@@ -1,5 +1,7 @@
 import React from 'react';
 import { Flame, RefreshCw } from 'lucide-react';
+import { auth } from '../lib/firebase';
+import { logTechnicalError } from '../services/firestoreDating';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -26,6 +28,17 @@ export class ErrorBoundary extends React.Component<
       // plain string error
     }
     return { hasError: true, message: displayMessage };
+  }
+
+  override componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      void logTechnicalError(
+        uid,
+        `ErrorBoundary:${info.componentStack?.slice(0, 40) || 'UI'}`,
+        error.message || 'Uncaught UI error'
+      );
+    }
   }
 
   override render() {

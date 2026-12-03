@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   Compass,
   Crown,
   Eye,
@@ -16,12 +17,14 @@ import { SwipeCard } from '../components/SwipeCard';
 import { MatchModal } from '../components/MatchModal';
 import type { LoginPromptReason } from '../components/LoginModal';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   getDiscoverableProfiles,
   recordSwipe,
   undoLastSwipe,
 } from '../services/firestoreDating';
+import { getTierEntitlements } from '../utils/validation';
 import type { MatchConversation, SwipeAction, UserProfile } from '../types/dating';
 
 const GUEST_FREE_VIEWS = 10;
@@ -33,6 +36,8 @@ interface DiscoverViewProps {
   onOpenTopPicks: () => void;
   onOpenPreferences: () => void;
   onOpenPremium: () => void;
+  onOpenNotifications?: () => void;
+  unreadNotifications?: number;
   onNewMatchChat: (match: MatchConversation) => void;
   onMatchCreated: (match: MatchConversation) => void;
   guestViewCount: number;
@@ -46,6 +51,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenTopPicks,
   onOpenPreferences,
   onOpenPremium,
+  onOpenNotifications,
+  unreadNotifications = 0,
   onNewMatchChat,
   onMatchCreated,
   guestViewCount,
@@ -53,6 +60,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 }) => {
   const { user, setUser } = useAuth();
   const { isDark } = useTheme();
+  const { t } = useLanguage();
   const isGuest = !user;
 
   const [cards, setCards] = useState<UserProfile[]>([]);
@@ -94,11 +102,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     void loadCards();
   }, [loadCards]);
 
-  const swipesRemaining = user?.isPremium
+  const entitlements = getTierEntitlements(user?.membershipTier);
+  const swipesRemaining = !Number.isFinite(entitlements.dailyLikes)
     ? 'Unlimited'
-    : `${Math.max(0, 50 - (user?.swipesUsedToday ?? 0))}/50`;
+    : `${Math.max(0, entitlements.dailyLikes - (user?.swipesUsedToday ?? 0))}/${entitlements.dailyLikes}`;
   const superLikesRemaining = user
-    ? Math.max(0, (user.isPremium ? 5 : 1) - user.superLikesUsedToday)
+    ? Math.max(0, entitlements.dailySuperLikes - user.superLikesUsedToday)
     : 0;
 
   const handleSwipe = async (profile: UserProfile, action: SwipeAction) => {
@@ -163,6 +172,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       setLastSwiped(null);
       return;
     }
+    if (!entitlements.canUndo) {
+      showToast('Undo swipe requires ASH Plus or ASH Premium.');
+      return;
+    }
     try {
       const res = await undoLastSwipe(user, lastSwiped.profile.id, lastSwiped.action);
       setUser((prev) =>
@@ -177,8 +190,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       setCurrentIndex(lastSwiped.index);
       setLastSwiped(null);
       showToast('Last swipe undone');
-    } catch {
-      showToast('Could not undo swipe');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not undo swipe');
     }
   };
 
@@ -220,7 +233,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   : 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)',
             }}
           >
-            Join Free
+            {t('discover.joinFree')}
           </button>
         </div>
       ) : (
@@ -230,14 +243,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <Flame className="w-3.5 h-3.5 fill-current" />
               ASH
             </span>
-            {user.isPremium ? (
-              <span
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold text-white shadow"
+            {user.membershipTier !== 'free' ? (
+              <button
+                type="button"
+                onClick={onOpenPremium}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold text-white shadow cursor-pointer"
                 style={{ background: 'linear-gradient(135deg, #FFD700 0%, #F59E0B 100%)' }}
               >
                 <Crown className="w-3.5 h-3.5" />
-                PREMIUM
-              </span>
+                {user.membershipTier === 'premium' ? 'PREMIUM' : 'PLUS'}
+              </button>
             ) : (
               <button
                 type="button"
@@ -245,7 +260,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-[#FFD700]/60 bg-[#FFD700]/10 text-[#F59E0B] hover:bg-[#FFD700]/20 transition cursor-pointer"
               >
                 <Crown className="w-3.5 h-3.5" />
-                Upgrade
+                {t('discover.upgrade')}
               </button>
             )}
             <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FF6B6B]/10 border border-[#FF6B6B]/30 text-xs font-bold text-[#FF6B6B]">
@@ -255,6 +270,25 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                title="Notifications"
+                className={`relative w-9 h-9 rounded-xl flex items-center justify-center border transition cursor-pointer ${
+                  isDark
+                    ? 'bg-[#232342] border-[#3A3A5C] text-[#F0F0FF] hover:bg-[#2D2D52]'
+                    : 'bg-white border-[#E8EAF6] text-[#6C63FF] hover:bg-[#F5F6FF]'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifications > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#F43F5E] text-white text-[9px] font-extrabold flex items-center justify-center">
+                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenTopPicks}
@@ -358,12 +392,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <Sparkles className="w-10 h-10" />
             </div>
             <h3 className="text-xl font-extrabold mb-2">
-              {isGuest ? 'Meet Real Singles Across India & Worldwide' : "You've Seen Everyone Nearby"}
+              {isGuest ? t('discover.guestTitle') : t('discover.emptyTitle')}
             </h3>
             <p className={`text-sm mb-6 max-w-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-              {isGuest
-                ? 'Sign in or create an 18+ account to discover real members across India and the global Indian community.'
-                : 'Refresh the stack or widen your distance and age filters to discover more matches.'}
+              {isGuest ? t('discover.guestSubtitle') : t('discover.emptySubtitle')}
             </p>
             <div className="flex gap-3">
               {isGuest ? (
@@ -373,7 +405,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   className="px-6 py-2.5 rounded-xl font-bold text-white text-sm shadow cursor-pointer"
                   style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
                 >
-                  Sign In / Join Free
+                  Sign In / {t('discover.joinFree')}
                 </button>
               ) : (
                 <>
@@ -383,7 +415,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     className="px-5 py-2.5 rounded-xl font-bold text-white text-sm shadow cursor-pointer"
                     style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
                   >
-                    Refresh Profiles
+                    {t('discover.refresh')}
                   </button>
                   <button
                     type="button"
@@ -394,7 +426,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         : 'border-[#E8EAF6] text-[#6C63FF] hover:bg-[#F5F6FF]'
                     }`}
                   >
-                    Adjust Filters
+                    {t('discover.adjustFilters')}
                   </button>
                 </>
               )}
@@ -410,7 +442,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             type="button"
             onClick={handleUndo}
             disabled={!lastSwiped}
-            title="Undo Last Swipe"
+            title={entitlements.canUndo ? 'Undo Last Swipe' : 'Undo requires ASH Plus or Premium'}
             className={`w-12 h-12 rounded-full flex items-center justify-center shadow-md border transition cursor-pointer disabled:opacity-40 ${
               isDark
                 ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#F59E0B]'

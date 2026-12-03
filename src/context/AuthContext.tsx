@@ -1,9 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  EmailAuthProvider,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   reload,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -12,16 +16,29 @@ import {
 } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../lib/firebase';
-import { bootstrapUserProfile, loadAuthUser } from '../services/firestoreDating';
-import type { AuthUser, Gender } from '../types/dating';
+import {
+  bootstrapUserProfile,
+  deleteUserAccountAndData,
+  loadAuthUser,
+} from '../services/firestoreDating';
+import { isAdultDob } from '../utils/validation';
+import type {
+  AuthUser,
+  Gender,
+  RelationshipIntention,
+  SupportedLanguage,
+} from '../types/dating';
 
-interface OnboardingDraft {
+export interface OnboardingDraft {
   name: string;
-  age: number;
+  dateOfBirth: string;
   gender: Gender;
   country: string;
   state: string;
   city: string;
+  interests?: string[];
+  relationshipIntention?: RelationshipIntention;
+  preferredLanguage?: SupportedLanguage;
 }
 
 interface AuthContextValue {
@@ -36,15 +53,20 @@ interface AuthContextValue {
     email: string;
     password: string;
     name: string;
-    age: number;
+    dateOfBirth: string;
     gender: Gender;
     country: string;
     state: string;
     city: string;
+    interests?: string[];
+    relationshipIntention?: RelationshipIntention;
+    preferredLanguage?: SupportedLanguage;
   }) => Promise<'signed_in' | 'needs_verification'>;
   completeOnboarding: (data: OnboardingDraft) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   checkEmailVerified: () => Promise<'verified_signed_in' | 'needs_onboarding' | 'still_unverified'>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  deleteAccount: (password?: string) => Promise<void>;
   logout: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
   refreshUser: () => Promise<void>;
@@ -71,7 +93,8 @@ function readDraft(uid: string): OnboardingDraft | null {
     const parsed = JSON.parse(raw) as OnboardingDraft;
     if (
       !parsed?.name ||
-      !parsed?.age ||
+      !parsed?.dateOfBirth ||
+      !isAdultDob(parsed.dateOfBirth) ||
       !parsed?.gender ||
       !parsed?.country ||
       !parsed?.state ||
@@ -111,6 +134,8 @@ function formatAuthError(err: unknown): Error {
       return new Error('Too many attempts. Please wait a moment and try again.');
     case 'auth/popup-closed-by-user':
       return new Error('Google sign-in popup was closed before completing.');
+    case 'auth/requires-recent-login':
+      return new Error('For security, please confirm your credentials before deleting your account.');
     case 'auth/operation-not-allowed':
       return new Error(
         'Email/Password sign-in is not enabled yet in Firebase Console (Authentication → Sign-in method). You can enable it there or use Google Sign-In.'
@@ -219,14 +244,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     email: string;
     password: string;
     name: string;
-    age: number;
+    dateOfBirth: string;
     gender: Gender;
     country: string;
     state: string;
     city: string;
+    interests?: string[];
+    relationshipIntention?: RelationshipIntention;
+    preferredLanguage?: SupportedLanguage;
   }): Promise<'signed_in' | 'needs_verification'> => {
     const cleanName = data.name.trim();
-    const ageNum = Number(data.age);
     const cleanCountry = data.country.trim();
     const cleanState = data.state.trim();
     const cleanCity = data.city.trim();
@@ -234,7 +261,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!cleanName) {
       throw new Error('Full name is required.');
     }
-    if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+    if (!isAdultDob(data.dateOfBirth)) {
       throw new Error('You must be at least 18 years old to register.');
     }
     if (!cleanCountry || !cleanState || !cleanCity) {
@@ -249,11 +276,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await updateProfile(cred.user, { displayName: cleanName });
       saveDraft(cred.user.uid, {
         name: cleanName,
-        age: ageNum,
+        dateOfBirth: data.dateOfBirth,
         gender: data.gender,
         country: cleanCountry,
         state: cleanState,
         city: cleanCity,
+        interests: data.interests,
+        relationshipIntention: data.relationshipIntention,
+        preferredLanguage: data.preferredLanguage,
       });
       await sendEmailVerification(cred.user);
       setFirebaseUser(cred.user);
@@ -270,8 +300,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const current = auth.currentUser;
     if (!current) throw new Error('No authenticated session found.');
     if (!current.emailVerified) throw new Error('Please verify your email address first.');
-    const ageNum = Number(data.age);
-    if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+    if (!isAdultDob(data.dateOfBirth)) {
       throw new Error('You must be at least 18 years old to join ASH.');
     }
     const cleanCountry = data.country.trim();
@@ -283,11 +312,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await current.getIdToken(true);
     const created = await bootstrapUserProfile(current, {
       name: data.name.trim(),
-      age: ageNum,
+      dateOfBirth: data.dateOfBirth,
       gender: data.gender,
       country: cleanCountry,
       state: cleanState,
       city: cleanCity,
+      interests: data.interests,
+      relationshipIntention: data.relationshipIntention,
+      preferredLanguage: data.preferredLanguage,
     });
     clearDraft(current.uid);
     setUser(created);
@@ -334,6 +366,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return 'needs_onboarding';
   };
 
+  const sendPasswordReset = async (email: string): Promise<void> => {
+    const clean = email.trim();
+    if (!clean) {
+      throw new Error('Please enter your email address first.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, clean);
+    } catch (err) {
+      throw formatAuthError(err);
+    }
+  };
+
+  const deleteAccount = async (password?: string): Promise<void> => {
+    const current = auth.currentUser;
+    if (!current) throw new Error('No authenticated user session.');
+    try {
+      const usesPassword = current.providerData.some((p) => p.providerId === 'password');
+      if (usesPassword) {
+        if (!password || !current.email) {
+          throw new Error('Please enter your current password to confirm account deletion.');
+        }
+        const credential = EmailAuthProvider.credential(current.email, password);
+        await reauthenticateWithCredential(current, credential);
+      } else {
+        await reauthenticateWithPopup(current, googleProvider);
+      }
+      await deleteUserAccountAndData(current);
+      setFirebaseUser(null);
+      setUser(null);
+      setNeedsVerification(false);
+      setNeedsOnboarding(false);
+    } catch (err) {
+      throw formatAuthError(err);
+    }
+  };
+
   const logout = async (): Promise<void> => {
     const current = auth.currentUser;
     if (current && current.emailVerified && user) {
@@ -363,6 +431,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         completeOnboarding,
         resendVerificationEmail,
         checkEmailVerified,
+        sendPasswordReset,
+        deleteAccount,
         logout,
         setUser,
         refreshUser,

@@ -1,13 +1,35 @@
 import React, { useState } from 'react';
-import { Briefcase, Check, MapPin, ShieldAlert, Sparkles, X } from 'lucide-react';
+import {
+  Briefcase,
+  Check,
+  GraduationCap,
+  Heart,
+  Languages,
+  MapPin,
+  Ruler,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-import type { UserProfile } from '../types/dating';
+import { SmartImage } from './SmartImage';
+import type { RelationshipIntention, UserProfile } from '../types/dating';
 
 interface ViewProfileModalProps {
   profile: UserProfile | null;
   onClose: () => void;
   onReport?: (profile: UserProfile) => void;
 }
+
+const INTENTION_LABELS: Record<RelationshipIntention, string> = {
+  '': '',
+  'long-term': 'Long-term partner',
+  serious: 'Serious relationship',
+  marriage: 'Marriage-minded',
+  casual: 'Casual dating',
+  friends: 'New friends',
+  'figuring-out': 'Still figuring it out',
+};
 
 export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
   profile,
@@ -20,7 +42,15 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
   if (!profile) return null;
 
   const photos = profile.photos?.length ? profile.photos : [profile.photoURL];
-  const compatibilityScore = 82 + ((profile.name.charCodeAt(0) + profile.age) % 16);
+  const intentionLabel = profile.relationshipIntention
+    ? INTENTION_LABELS[profile.relationshipIntention]
+    : '';
+  const lifestyleItems = [
+    profile.lifestyle?.diet ? `Diet: ${profile.lifestyle.diet}` : '',
+    profile.lifestyle?.drinking ? `Drinking: ${profile.lifestyle.drinking}` : '',
+    profile.lifestyle?.smoking ? `Smoking: ${profile.lifestyle.smoking}` : '',
+    profile.lifestyle?.workout ? `Fitness: ${profile.lifestyle.workout}` : '',
+  ].filter(Boolean);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
@@ -30,7 +60,7 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
         }`}
       >
         <div className="relative h-80 shrink-0 bg-black">
-          <img
+          <SmartImage
             src={photos[photoIndex % photos.length]}
             alt={profile.name}
             className="w-full h-full object-cover"
@@ -71,17 +101,28 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
 
         <div className="p-6 overflow-y-auto space-y-5">
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-2xl font-extrabold">
                 {profile.name}, {profile.age}
               </h2>
-              {profile.isVerified && (
+              {profile.isVerified ? (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#4ECDC4]/15 text-[#2DB5AA] text-xs font-bold">
                   <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  Verified
+                  Verified Photo &amp; Age
+                </span>
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                    isDark
+                      ? 'bg-[#232342] border-[#3A3A5C] text-[#9B9BC0]'
+                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6B7194]'
+                  }`}
+                >
+                  Self-Declared Age
                 </span>
               )}
             </div>
+
             <div className={`flex flex-wrap items-center gap-3 mt-2 text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               <span className="inline-flex items-center gap-1">
                 <MapPin className="w-3.5 h-3.5 text-[#6C63FF]" />
@@ -98,8 +139,33 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
                   {profile.occupation}
                 </span>
               )}
+              {profile.education && (
+                <span className="inline-flex items-center gap-1">
+                  <GraduationCap className="w-3.5 h-3.5 text-[#4ECDC4]" />
+                  {profile.education}
+                </span>
+              )}
+              {profile.heightCm && profile.heightCm > 0 ? (
+                <span className="inline-flex items-center gap-1">
+                  <Ruler className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  {profile.heightCm} cm
+                </span>
+              ) : null}
             </div>
           </div>
+
+          {intentionLabel && (
+            <div
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold ${
+                isDark
+                  ? 'bg-[#232342] border-[#3A3A5C] text-[#F0F0FF]'
+                  : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6C63FF]'
+              }`}
+            >
+              <Heart className="w-3.5 h-3.5 text-[#FF6B9D]" />
+              <span>Looking for: {intentionLabel}</span>
+            </div>
+          )}
 
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#6C63FF] mb-1.5">
@@ -109,6 +175,29 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
               {profile.bio}
             </p>
           </div>
+
+          {profile.languages && profile.languages.length > 0 && (
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#6C63FF] mb-2 flex items-center gap-1.5">
+                <Languages className="w-3.5 h-3.5" />
+                <span>Languages</span>
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {profile.languages.map((lang) => (
+                  <span
+                    key={lang}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border ${
+                      isDark
+                        ? 'bg-[#232342] border-[#3A3A5C] text-[#F0F0FF]'
+                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                    }`}
+                  >
+                    {lang}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {profile.interests?.length > 0 && (
             <div>
@@ -132,21 +221,39 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
             </div>
           )}
 
-          <div
-            className="rounded-2xl p-4 text-white flex items-center justify-between"
-            style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
-          >
+          {(lifestyleItems.length > 0 || profile.personalityType) && (
             <div>
-              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-white/85">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#6C63FF] mb-2 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                Compatibility Match
+                <span>Lifestyle &amp; Personality</span>
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {profile.personalityType && (
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border ${
+                      isDark
+                        ? 'bg-[#232342] border-[#3A3A5C] text-[#4ECDC4]'
+                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6C63FF]'
+                    }`}
+                  >
+                    Personality: {profile.personalityType}
+                  </span>
+                )}
+                {lifestyleItems.map((item) => (
+                  <span
+                    key={item}
+                    className={`px-3 py-1 rounded-full text-xs font-medium border ${
+                      isDark
+                        ? 'bg-[#232342] border-[#3A3A5C] text-[#9B9BC0]'
+                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6B7194]'
+                    }`}
+                  >
+                    {item}
+                  </span>
+                ))}
               </div>
-              <p className="text-xs text-white/85 mt-0.5">
-                Shared lifestyle & weekend activity alignment
-              </p>
             </div>
-            <div className="text-3xl font-black">{compatibilityScore}%</div>
-          </div>
+          )}
         </div>
       </div>
     </div>

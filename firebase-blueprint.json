@@ -2,82 +2,43 @@
   "entities": {
     "PublicProfile": {
       "title": "Public Profile",
-      "description": "Discoverable dating profile excluding private PII such as email or contacts.",
+      "description": "Discoverable dating profile excluding private PII such as email, exact DOB, or contacts.",
       "type": "object",
       "properties": {
-        "id": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "age": { "type": "number", "description": "Integer >= 18 and <= 100." },
+        "gender": { "type": "string", "enum": ["woman", "man", "non-binary", "other"] },
+        "bio": { "type": "string", "maxLength": 500 },
+        "photoURL": { "type": "string", "maxLength": 90000 },
+        "photos": { "type": "array" },
+        "interests": { "type": "array" },
+        "occupation": { "type": "string", "maxLength": 80 },
+        "education": { "type": "string", "maxLength": 100 },
+        "languages": { "type": "array" },
+        "relationshipIntention": {
           "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
+          "enum": ["", "long-term", "serious", "marriage", "casual", "friends", "figuring-out"]
         },
-        "name": {
+        "heightCm": { "type": "number" },
+        "lifestyle": { "type": "object" },
+        "personalityType": { "type": "string", "maxLength": 40 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "locationName": { "type": "string", "maxLength": 160 },
+        "isVerified": { "type": "boolean" },
+        "ageVerificationStatus": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 80
+          "enum": ["self_declared", "pending", "verified"]
         },
-        "age": {
-          "type": "number",
-          "description": "Must be at least 18 and at most 100."
-        },
-        "gender": {
-          "type": "string",
-          "enum": ["woman", "man", "non-binary", "other"]
-        },
-        "bio": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "photoURL": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "photos": {
-          "type": "array"
-        },
-        "interests": {
-          "type": "array"
-        },
-        "occupation": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "country": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "state": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "city": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "locationName": {
-          "type": "string",
-          "maxLength": 160
-        },
-        "isVerified": {
-          "type": "boolean",
-          "description": "Must start false on create and cannot be changed by user."
-        },
-        "isOnline": {
-          "type": "boolean"
-        },
-        "showMe": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "lastActive": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "isSuspended": { "type": "boolean" },
+        "membershipTier": { "type": "string", "enum": ["free", "plus", "premium"] },
+        "boostedUntil": { "type": "string", "maxLength": 40 },
+        "isOnline": { "type": "boolean" },
+        "showMe": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastActive": { "type": "string", "format": "date-time" }
       },
       "required": [
         "id",
@@ -94,64 +55,58 @@
         "city",
         "locationName",
         "isVerified",
+        "ageVerificationStatus",
+        "isSuspended",
+        "membershipTier",
         "isOnline",
         "showMe",
         "createdAt",
         "lastActive"
       ]
     },
-    "PrivateUser": {
-      "title": "Private User Account",
-      "description": "Owner-only private user account settings, email, preferences, and quota counters. isPremium and premiumPlan are server-immutable until verified payment processing.",
+    "PhotoAsset": {
+      "title": "Photo Asset",
+      "description": "Validated uploaded image asset stored separately to keep publicProfiles lean.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "maxLength": 160
-        },
-        "isPremium": {
-          "type": "boolean"
-        },
-        "premiumPlan": {
-          "type": "string",
-          "enum": ["none", "trial", "monthly", "yearly"]
-        },
-        "swipesUsedToday": {
-          "type": "number"
-        },
-        "superLikesUsedToday": {
-          "type": "number"
-        },
-        "lastSwipeDate": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "badgeIds": {
-          "type": "array"
-        },
-        "preferences": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "dataUrl": { "type": "string", "maxLength": 360000 },
+        "byteSize": { "type": "number" },
+        "sha256": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "mimeType", "dataUrl", "byteSize", "sha256", "createdAt"]
+    },
+    "PrivateUser": {
+      "title": "Private User Account",
+      "description": "Owner-only private user account settings, email, DOB, preferences, and immutable subscription entitlements.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "dateOfBirth": { "type": "string", "maxLength": 12 },
+        "membershipTier": { "type": "string", "enum": ["free", "plus", "premium"] },
+        "isPremium": { "type": "boolean" },
+        "premiumPlan": { "type": "string", "enum": ["none", "trial", "monthly", "yearly"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "pa"] },
+        "swipesUsedToday": { "type": "number" },
+        "superLikesUsedToday": { "type": "number" },
+        "lastSwipeDate": { "type": "string", "maxLength": 20 },
+        "badgeIds": { "type": "array" },
+        "preferences": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "uid",
         "email",
+        "dateOfBirth",
+        "membershipTier",
         "isPremium",
         "premiumPlan",
+        "preferredLanguage",
         "swipesUsedToday",
         "superLikesUsedToday",
         "lastSwipeDate",
@@ -163,54 +118,25 @@
     },
     "SwipeRecord": {
       "title": "Swipe Record",
-      "description": "Owner-only record of a user swipe action on another profile.",
+      "description": "Owner-only record of a user swipe action.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "targetId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "action": {
-          "type": "string",
-          "enum": ["like", "pass", "superlike"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "targetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "action": { "type": "string", "enum": ["like", "pass", "superlike"] },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "targetId", "action", "createdAt"]
     },
     "BlockRecord": {
       "title": "Bidirectional Block Record",
-      "description": "Top-level block record readable by both blocker and blocked user so rules enforce blocking in both directions.",
+      "description": "Top-level block record readable by both blocker and blocked user.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 257,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "blockerUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "blockedUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 257, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "blockedUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "blockerUid", "blockedUid", "createdAt"]
     },
@@ -219,34 +145,12 @@
       "description": "Owner-only trusted safety contact.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "phone": {
-          "type": "string",
-          "minLength": 5,
-          "maxLength": 30
-        },
-        "relation": {
-          "type": "string",
-          "maxLength": 50
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "relation": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "name", "phone", "relation", "createdAt"]
     },
@@ -255,37 +159,13 @@
       "description": "Like or Super Like sent from one user to another.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 257,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "fromUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "toUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "type": {
-          "type": "string",
-          "enum": ["like", "superlike"]
-        },
-        "status": {
-          "type": "string",
-          "enum": ["pending", "matched", "passed"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 257, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "toUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "type": { "type": "string", "enum": ["like", "superlike"] },
+        "status": { "type": "string", "enum": ["pending", "matched", "passed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fromUid", "toUid", "type", "status", "createdAt", "updatedAt"]
     },
@@ -294,64 +174,22 @@
       "description": "Mutual match between two real users created atomically with mutual consent.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 257,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "uidA": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "uidB": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "chatThemeId": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "lastMessageText": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "lastMessageSenderId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "lastMessageAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "unreadA": {
-          "type": "number"
-        },
-        "unreadB": {
-          "type": "number"
-        },
-        "matchedAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 257, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uidA": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "uidB": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "chatThemeId": { "type": "string", "maxLength": 40 },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadA": { "type": "number" },
+        "unreadB": { "type": "number" },
+        "matchedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "uidA",
-        "uidB",
-        "chatThemeId",
-        "lastMessageText",
-        "lastMessageSenderId",
-        "lastMessageAt",
-        "unreadA",
-        "unreadB",
-        "matchedAt",
-        "updatedAt"
+        "id", "uidA", "uidB", "chatThemeId", "lastMessageText",
+        "lastMessageSenderId", "lastMessageAt", "unreadA", "unreadB",
+        "matchedAt", "updatedAt"
       ]
     },
     "ChatMessageDoc": {
@@ -359,180 +197,215 @@
       "description": "Message sent inside a match conversation.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "matchId": {
-          "type": "string",
-          "maxLength": 257,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "uidA": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "uidB": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "senderId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "content": {
-          "type": "string",
-          "maxLength": 2000
-        },
-        "type": {
-          "type": "string",
-          "enum": ["text", "image"]
-        },
-        "imageUrl": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "scheduledFor": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "read": {
-          "type": "boolean"
-        },
-        "reactions": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "maxLength": 257, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uidA": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "uidB": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "content": { "type": "string", "maxLength": 2000 },
+        "type": { "type": "string", "enum": ["text", "image"] },
+        "imageUrl": { "type": "string", "maxLength": 90000 },
+        "scheduledFor": { "type": "string", "maxLength": 80 },
+        "read": { "type": "boolean" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "matchId",
-        "uidA",
-        "uidB",
-        "senderId",
-        "content",
-        "type",
-        "imageUrl",
-        "scheduledFor",
-        "read",
-        "reactions",
-        "createdAt"
+        "id", "matchId", "uidA", "uidB", "senderId", "content",
+        "type", "imageUrl", "scheduledFor", "read", "reactions", "createdAt"
       ]
+    },
+    "TypingIndicatorDoc": {
+      "title": "Typing Indicator",
+      "description": "Real-time typing state per participant inside a match.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "matchId": { "type": "string", "maxLength": 257, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isTyping": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "matchId", "isTyping", "updatedAt"]
     },
     "SocialEventDoc": {
       "title": "Social Event",
       "description": "Local meetup event hosted by an authenticated member.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "creatorId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 600
-        },
-        "category": {
-          "type": "string",
-          "enum": ["networking", "singles_mixer", "social_party", "speed_dating", "activity"]
-        },
-        "location": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 150
-        },
-        "startTime": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "maxAttendees": {
-          "type": "number"
-        },
-        "attendeeIds": {
-          "type": "array"
-        },
-        "hostName": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "imageUrl": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string", "enum": ["networking", "singles_mixer", "social_party", "speed_dating", "activity"] },
+        "location": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "startTime": { "type": "string", "maxLength": 40 },
+        "maxAttendees": { "type": "number" },
+        "attendeeIds": { "type": "array" },
+        "hostName": { "type": "string", "maxLength": 80 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "creatorId",
-        "title",
-        "description",
-        "category",
-        "location",
-        "startTime",
-        "maxAttendees",
-        "attendeeIds",
-        "hostName",
-        "imageUrl",
-        "createdAt",
-        "updatedAt"
+        "id", "creatorId", "title", "description", "category", "location",
+        "startTime", "maxAttendees", "attendeeIds", "hostName", "imageUrl",
+        "createdAt", "updatedAt"
       ]
     },
     "SafetyReportDoc": {
       "title": "Safety Report",
-      "description": "Write-only safety report submitted by a member.",
+      "description": "Safety report submitted by a user and reviewed by authorized admins.",
       "type": "object",
       "properties": {
-        "id": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "category": {
           "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "enum": ["harassment", "scams", "impersonation", "inappropriate_content", "suspected_underage", "other"]
         },
-        "reporterUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "targetUid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9\\-]+$"
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "reason": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "actioned", "dismissed"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "resolutionNotes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "reporterUid", "targetUid", "reason", "createdAt"]
+      "required": [
+        "id", "reporterUid", "targetUid", "category", "reason", "details",
+        "status", "reviewedBy", "resolutionNotes", "createdAt", "updatedAt"
+      ]
+    },
+    "VerificationRequestDoc": {
+      "title": "Verification Request",
+      "description": "Selfie and age verification request reviewed exclusively by admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "applicantName": { "type": "string", "maxLength": 80 },
+        "declaredAge": { "type": "number" },
+        "declaredDob": { "type": "string", "maxLength": 12 },
+        "selfieDataUrl": { "type": "string", "maxLength": 360000 },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewNotes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "applicantName", "declaredAge", "declaredDob", "selfieDataUrl",
+        "note", "status", "reviewedBy", "reviewNotes", "createdAt", "updatedAt"
+      ]
+    },
+    "NotificationDoc": {
+      "title": "Notification",
+      "description": "In-app notification for matches, messages, verification updates, and account security.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["match", "message", "verification", "security", "system"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "linkTab": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "senderUid", "type", "title", "body", "read", "linkTab", "createdAt"]
+    },
+    "AdminDoc": {
+      "title": "Administrator Record",
+      "description": "Authorized admin role assignment managed strictly by primary administrator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "SuspensionDoc": {
+      "title": "Suspension Record",
+      "description": "Account suspension or ban status controlled exclusively by administrators.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "active": { "type": "boolean" },
+        "type": { "type": "string", "enum": ["suspended", "banned"] },
+        "reason": { "type": "string", "maxLength": 300 },
+        "moderatorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "active", "type", "reason", "moderatorUid", "createdAt", "updatedAt"]
+    },
+    "SubscriptionDoc": {
+      "title": "Subscription Record",
+      "description": "Authorized subscription record created via verified payment or admin action.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "tier": { "type": "string", "enum": ["free", "plus", "premium"] },
+        "plan": { "type": "string", "enum": ["none", "trial", "monthly", "yearly"] },
+        "status": { "type": "string", "enum": ["active", "cancelled", "expired"] },
+        "provider": { "type": "string", "enum": ["none", "manual_admin", "razorpay", "stripe"] },
+        "paymentRecordId": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "tier", "plan", "status", "provider", "paymentRecordId", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "PaymentRecordDoc": {
+      "title": "Payment Record",
+      "description": "Authorized payment record required before granting paid entitlements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "amountInr": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "tier": { "type": "string", "enum": ["free", "plus", "premium"] },
+        "plan": { "type": "string", "enum": ["none", "trial", "monthly", "yearly"] },
+        "provider": { "type": "string", "enum": ["manual_admin", "razorpay", "stripe"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["authorized", "refunded", "void"] },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "amountInr", "currency", "tier", "plan", "provider", "referenceId", "status", "recordedBy", "createdAt"]
+    },
+    "AuditLogDoc": {
+      "title": "Audit Log",
+      "description": "Immutable moderation and administrative history record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetUid", "details", "createdAt"]
+    },
+    "ErrorLogDoc": {
+      "title": "Technical Error Log",
+      "description": "Technical error reports visible to administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "context": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "context", "message", "createdAt"]
     }
   },
   "firestore": {
@@ -540,9 +413,13 @@
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Public discoverable profiles without private PII."
     },
+    "/photoAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/PhotoAsset" },
+      "description": "Validated uploaded image assets."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/PrivateUser" },
-      "description": "Owner-only private user account settings and preferences."
+      "description": "Owner-only private user account settings, DOB, and preferences."
     },
     "/users/{userId}/swipes/{targetId}": {
       "schema": { "$ref": "#/entities/SwipeRecord" },
@@ -568,13 +445,49 @@
       "schema": { "$ref": "#/entities/ChatMessageDoc" },
       "description": "Messages inside a mutual match."
     },
+    "/matches/{matchId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingIndicatorDoc" },
+      "description": "Real-time typing indicator per participant inside a match."
+    },
     "/events/{eventId}": {
       "schema": { "$ref": "#/entities/SocialEventDoc" },
       "description": "Persistent community meetup events."
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/SafetyReportDoc" },
-      "description": "Write-only user safety reports."
+      "description": "Safety reports reviewed by authorized administrators."
+    },
+    "/verificationRequests/{userId}": {
+      "schema": { "$ref": "#/entities/VerificationRequestDoc" },
+      "description": "Selfie and age verification submissions reviewed by administrators."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationDoc" },
+      "description": "In-app notifications for matches, messages, verification updates, and security."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminDoc" },
+      "description": "Authorized administrator directory."
+    },
+    "/suspensions/{userId}": {
+      "schema": { "$ref": "#/entities/SuspensionDoc" },
+      "description": "Account suspension and ban enforcement records."
+    },
+    "/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/SubscriptionDoc" },
+      "description": "Authorized subscription status records."
+    },
+    "/paymentRecords/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecordDoc" },
+      "description": "Authorized payment transaction ledger."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogDoc" },
+      "description": "Immutable moderation audit logs."
+    },
+    "/errorLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ErrorLogDoc" },
+      "description": "Technical error monitoring logs."
     }
   }
 }

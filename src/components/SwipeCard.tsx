@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { motion, useMotionValue, useTransform, type PanInfo } from 'motion/react';
 import { Check, Info, MapPin } from 'lucide-react';
-import type { UserProfile } from '../types/dating';
+import { SmartImage } from './SmartImage';
+import type { RelationshipIntention, UserProfile } from '../types/dating';
 
 interface SwipeCardProps {
   profile: UserProfile;
@@ -13,6 +14,16 @@ interface SwipeCardProps {
 }
 
 const SWIPE_THRESHOLD = 110;
+
+const INTENTION_LABELS: Record<RelationshipIntention, string> = {
+  '': '',
+  'long-term': 'Long-term partner',
+  serious: 'Serious relationship',
+  marriage: 'Marriage-minded',
+  casual: 'Casual dating',
+  friends: 'New friends',
+  'figuring-out': 'Figuring it out',
+};
 
 export const SwipeCard: React.FC<SwipeCardProps> = ({
   profile,
@@ -52,6 +63,9 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
 
   const scaleOffset = 1 - stackIndex * 0.04;
   const yOffset = stackIndex * 10;
+  const intentionLabel = profile.relationshipIntention
+    ? INTENTION_LABELS[profile.relationshipIntention]
+    : '';
 
   return (
     <motion.div
@@ -76,7 +90,7 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
     >
       {/* Photo & Tap zones */}
       <div className="relative w-full h-full" onClick={handlePhotoTap}>
-        <img
+        <SmartImage
           src={photos[photoIdx]}
           alt={profile.name}
           draggable={false}
@@ -162,13 +176,20 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
               {profile.name}
             </h2>
             <span className="text-2xl font-normal text-white/90">{profile.age}</span>
-            {profile.isVerified && (
+            {profile.isVerified ? (
               <span
-                title="Verified Profile"
+                title="Verified Photo & Age"
                 className="w-6 h-6 rounded-full flex items-center justify-center border border-white/60 shadow"
                 style={{ background: 'linear-gradient(135deg, #4ECDC4 0%, #2DB5AA 100%)' }}
               >
                 <Check className="w-3.5 h-3.5 text-white stroke-[3]" />
+              </span>
+            ) : (
+              <span
+                title="Self-declared age (not moderator verified)"
+                className="px-2 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-semibold text-white/85"
+              >
+                Self-declared
               </span>
             )}
             {profile.isOnline && (
@@ -179,7 +200,7 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs font-medium text-white/80 mb-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-white/80 mb-2">
             <MapPin className="w-3.5 h-3.5 text-[#4ECDC4]" />
             <span>
               {profile.locationName || 'India'}
@@ -190,6 +211,7 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
                   : ''}
             </span>
             {profile.occupation && <span>• {profile.occupation}</span>}
+            {intentionLabel && <span>• {intentionLabel}</span>}
           </div>
 
           <p className="text-sm text-white/90 leading-snug line-clamp-2 mb-3">

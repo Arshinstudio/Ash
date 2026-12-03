@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Moon, Sun } from 'lucide-react';
+import { ArrowLeft, Globe, Lock, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { LocationFields } from '../components/LocationFields';
-import { updateUserPreferences } from '../services/firestoreDating';
-import type { GenderPreference, UserPreferences } from '../types/dating';
+import { SUPPORTED_LANGUAGES } from '../i18n/translations';
+import { DEFAULT_PREFERENCES, updateUserPreferences } from '../services/firestoreDating';
+import { getTierEntitlements } from '../utils/validation';
+import type {
+  GenderPreference,
+  RelationshipIntention,
+  SupportedLanguage,
+  UserPreferences,
+} from '../types/dating';
 
 interface PreferencesViewProps {
   onBack: () => void;
@@ -13,29 +21,52 @@ interface PreferencesViewProps {
 export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
   const { user, setUser } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const { language, setLanguage, t } = useLanguage();
+
   const [prefs, setPrefs] = useState<UserPreferences>(
-    user?.preferences || {
-      ageRange: { min: 21, max: 38 },
-      maxDistance: 20000,
-      preferredCountry: '',
-      preferredState: '',
-      preferredCity: '',
-      genderPreference: 'everyone',
-      showMe: true,
-      notifications: { matches: true, messages: true, likes: true, events: true },
-      privacy: { showOnlineStatus: true, showDistance: true, incognitoMode: false },
-    }
+    user?.preferences || structuredClone(DEFAULT_PREFERENCES)
   );
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+
+  const entitlements = getTierEntitlements(user?.membershipTier);
+
+  const handleLanguageSelect = (lang: SupportedLanguage) => {
+    setLanguage(lang);
+    setPrefs((p) => ({ ...p, preferredLanguage: lang }));
+  };
+
+  const handlePushToggle = async () => {
+    const nextVal = !prefs.notifications.push;
+    if (nextVal && typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => {});
+      }
+    }
+    setPrefs((p) => ({
+      ...p,
+      notifications: { ...p.notifications, push: nextVal },
+    }));
+  };
 
   const handleSave = async () => {
     if (!user) return;
     setSaving(true);
     try {
-      const normalized = await updateUserPreferences(user, prefs);
+      const normalized = await updateUserPreferences(user, {
+        ...prefs,
+        preferredLanguage: language,
+      });
       setPrefs(normalized);
-      setUser((prev) => (prev ? { ...prev, preferences: normalized } : prev));
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              preferredLanguage: normalized.preferredLanguage || language,
+              preferences: normalized,
+            }
+          : prev
+      );
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2200);
     } finally {
@@ -59,9 +90,9 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <h1 className="text-xl font-extrabold">Discovery &amp; App Preferences</h1>
+            <h1 className="text-xl font-extrabold">{t('prefs.title')}</h1>
             <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-              Customize who you see and how the app looks
+              {t('prefs.subtitle')}
             </p>
           </div>
         </div>
@@ -69,38 +100,66 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
       </div>
 
       <div className="space-y-4">
-        {/* Theme Switch */}
+        {/* Language & Theme */}
         <div
-          className={`rounded-3xl p-5 border flex items-center justify-between ${
+          className={`rounded-3xl p-5 border space-y-4 ${
             isDark
               ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#F0F0FF]'
               : 'bg-white border-[#E8EAF6] text-[#1A1A2E]'
           }`}
         >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#6C63FF]/15 text-[#6C63FF] flex items-center justify-center">
-              {isDark ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#6C63FF]/15 text-[#6C63FF] flex items-center justify-center">
+                {isDark ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+              </div>
+              <div>
+                <p className="font-bold text-sm">Dark Mode</p>
+                <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
+                  Switch between light and midnight dark theme
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="font-bold text-sm">Dark Mode</p>
-              <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-                Switch between light and midnight dark theme
-              </p>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`w-12 h-7 rounded-full p-1 transition cursor-pointer ${
+                isDark ? 'bg-[#6C63FF]' : 'bg-[#D5D8E8]'
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  isDark ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="pt-2 border-t border-[#3A3A5C]/20">
+            <div className="flex items-center gap-2 mb-2.5">
+              <Globe className="w-4 h-4 text-[#4ECDC4]" />
+              <span className="text-sm font-bold">{t('prefs.language')}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {SUPPORTED_LANGUAGES.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => handleLanguageSelect(opt.code)}
+                  className={`py-2.5 px-2 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                    language === opt.code
+                      ? 'bg-[#6C63FF] text-white border-[#6C63FF]'
+                      : isDark
+                        ? 'bg-[#232342] border-[#3A3A5C] text-[#9B9BC0]'
+                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6B7194]'
+                  }`}
+                >
+                  <div>{opt.nativeLabel}</div>
+                  <div className="text-[10px] opacity-80">{opt.englishLabel}</div>
+                </button>
+              ))}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className={`w-12 h-7 rounded-full p-1 transition cursor-pointer ${
-              isDark ? 'bg-[#6C63FF]' : 'bg-[#D5D8E8]'
-            }`}
-          >
-            <div
-              className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                isDark ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
         </div>
 
         {/* Discovery Filters */}
@@ -137,6 +196,30 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold mb-2">Relationship Preference</label>
+            <select
+              value={prefs.preferredIntention || ''}
+              onChange={(e) =>
+                setPrefs((p) => ({
+                  ...p,
+                  preferredIntention: e.target.value as RelationshipIntention,
+                }))
+              }
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none ${
+                isDark ? 'bg-[#232342] border-[#3A3A5C] text-white' : 'bg-[#F5F6FF] border-[#E8EAF6]'
+              }`}
+            >
+              <option value="">Any Relationship Intention</option>
+              <option value="long-term">Long-term Partner</option>
+              <option value="serious">Serious Relationship</option>
+              <option value="marriage">Marriage-minded</option>
+              <option value="casual">Casual Dating</option>
+              <option value="friends">New Friends</option>
+              <option value="figuring-out">Still Figuring It Out</option>
+            </select>
           </div>
 
           <div>
@@ -253,9 +336,32 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
           {(
             [
               {
+                key: 'showMe',
+                label: 'Show My Profile in Discovery',
+                checked: prefs.showMe,
+                disabled: false,
+                onToggle: () => setPrefs((p) => ({ ...p, showMe: !p.showMe })),
+              },
+              {
+                key: 'incognitoMode',
+                label: entitlements.canIncognito
+                  ? 'Incognito Visibility Control'
+                  : 'Incognito Mode (ASH Plus / Premium)',
+                checked: entitlements.canIncognito && prefs.privacy.incognitoMode,
+                disabled: !entitlements.canIncognito,
+                onToggle: () => {
+                  if (!entitlements.canIncognito) return;
+                  setPrefs((p) => ({
+                    ...p,
+                    privacy: { ...p.privacy, incognitoMode: !p.privacy.incognitoMode },
+                  }));
+                },
+              },
+              {
                 key: 'showOnlineStatus',
                 label: 'Show Online Activity',
                 checked: prefs.privacy.showOnlineStatus,
+                disabled: false,
                 onToggle: () =>
                   setPrefs((p) => ({
                     ...p,
@@ -264,8 +370,9 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
               },
               {
                 key: 'showDistance',
-                label: 'Show Distance on Card',
+                label: 'Show Approximate Distance on Card',
                 checked: prefs.privacy.showDistance,
+                disabled: false,
                 onToggle: () =>
                   setPrefs((p) => ({
                     ...p,
@@ -273,23 +380,72 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
                   })),
               },
               {
+                key: 'showReadReceipts',
+                label: 'Send Read Receipts in Chat',
+                checked: prefs.privacy.showReadReceipts,
+                disabled: false,
+                onToggle: () =>
+                  setPrefs((p) => ({
+                    ...p,
+                    privacy: { ...p.privacy, showReadReceipts: !p.privacy.showReadReceipts },
+                  })),
+              },
+              {
                 key: 'notifMatches',
                 label: 'New Match Alerts',
                 checked: prefs.notifications.matches,
+                disabled: false,
                 onToggle: () =>
                   setPrefs((p) => ({
                     ...p,
                     notifications: { ...p.notifications, matches: !p.notifications.matches },
                   })),
               },
+              {
+                key: 'notifMessages',
+                label: 'New Message Alerts',
+                checked: prefs.notifications.messages,
+                disabled: false,
+                onToggle: () =>
+                  setPrefs((p) => ({
+                    ...p,
+                    notifications: { ...p.notifications, messages: !p.notifications.messages },
+                  })),
+              },
+              {
+                key: 'notifVerification',
+                label: 'Verification & Account Security Alerts',
+                checked: prefs.notifications.security,
+                disabled: false,
+                onToggle: () =>
+                  setPrefs((p) => ({
+                    ...p,
+                    notifications: {
+                      ...p.notifications,
+                      security: !p.notifications.security,
+                      verification: !p.notifications.security,
+                    },
+                  })),
+              },
+              {
+                key: 'notifPush',
+                label: 'Browser Push Notifications (when supported)',
+                checked: prefs.notifications.push,
+                disabled: false,
+                onToggle: () => void handlePushToggle(),
+              },
             ] as const
           ).map((item) => (
             <div key={item.key} className="flex items-center justify-between py-1">
-              <span className="text-sm font-medium">{item.label}</span>
+              <span className="text-sm font-medium flex items-center gap-1.5">
+                {item.disabled && <Lock className="w-3.5 h-3.5 text-[#F59E0B]" />}
+                <span>{item.label}</span>
+              </span>
               <button
                 type="button"
+                disabled={item.disabled}
                 onClick={item.onToggle}
-                className={`w-11 h-6 rounded-full p-0.5 transition cursor-pointer ${
+                className={`w-11 h-6 rounded-full p-0.5 transition cursor-pointer disabled:opacity-45 ${
                   item.checked ? 'bg-[#4ECDC4]' : 'bg-[#D5D8E8]'
                 }`}
               >
@@ -310,7 +466,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
           className="w-full py-3.5 rounded-2xl text-white font-bold shadow-lg cursor-pointer"
           style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
         >
-          {saving ? 'Saving...' : 'Save Preferences'}
+          {saving ? 'Saving...' : t('prefs.save')}
         </button>
       </div>
     </div>

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { Loader2, Navigation } from 'lucide-react';
 import {
+  findNearestKnownCity,
   getCitiesForState,
   getCountryNames,
   getStatesForCountry,
@@ -12,6 +14,7 @@ interface LocationFieldsProps {
   city: string;
   onChange: (next: { country: string; state: string; city: string }) => void;
   allowAny?: boolean;
+  allowGeolocation?: boolean;
   required?: boolean;
   compact?: boolean;
 }
@@ -24,6 +27,7 @@ export const LocationFields: React.FC<LocationFieldsProps> = ({
   city,
   onChange,
   allowAny = false,
+  allowGeolocation = false,
   required = false,
   compact = false,
 }) => {
@@ -39,6 +43,8 @@ export const LocationFields: React.FC<LocationFieldsProps> = ({
   const [manualCountryMode, setManualCountryMode] = useState(isCustomCountry);
   const [manualStateMode, setManualStateMode] = useState(isCustomState);
   const [manualCityMode, setManualCityMode] = useState(isCustomCity);
+  const [locating, setLocating] = useState(false);
+  const [geoNotice, setGeoNotice] = useState<string | null>(null);
 
   const inputClass = `w-full ${compact ? 'px-3 py-2.5 text-xs' : 'px-3.5 py-2.5 text-sm'} rounded-xl border outline-none focus:ring-2 focus:ring-[#6C63FF] ${
     isDark
@@ -48,8 +54,70 @@ export const LocationFields: React.FC<LocationFieldsProps> = ({
 
   const labelClass = 'block text-xs font-bold mb-1 text-[#6B7194]';
 
+  const handleDetectCity = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoNotice('Location services are unavailable in this browser.');
+      return;
+    }
+    setLocating(true);
+    setGeoNotice(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const nearest = findNearestKnownCity(pos.coords.latitude, pos.coords.longitude);
+        setLocating(false);
+        if (!nearest) {
+          setGeoNotice('Could not match a nearby city. Please select manually.');
+          return;
+        }
+        setManualCountryMode(false);
+        setManualStateMode(false);
+        setManualCityMode(false);
+        onChange({
+          country: nearest.country,
+          state: nearest.state,
+          city: nearest.city,
+        });
+        setGeoNotice(
+          `Matched nearest city: ${nearest.city}, ${nearest.state}. Exact GPS is never stored.`
+        );
+      },
+      () => {
+        setLocating(false);
+        setGeoNotice('Location permission declined. Please choose your location manually.');
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  };
+
   return (
     <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
+      {allowGeolocation && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={locating}
+            onClick={handleDetectCity}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+              isDark
+                ? 'bg-[#232342] border-[#3A3A5C] text-[#4ECDC4] hover:border-[#4ECDC4]'
+                : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6C63FF] hover:border-[#6C63FF]'
+            }`}
+          >
+            {locating ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Navigation className="w-3.5 h-3.5" />
+            )}
+            <span>{locating ? 'Detecting city...' : 'Use Nearest City (Optional)'}</span>
+          </button>
+          {geoNotice && (
+            <span className={`text-[11px] ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
+              {geoNotice}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Country */}
       <div>
         {!compact && <label className={labelClass}>Country</label>}

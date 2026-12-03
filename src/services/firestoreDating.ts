@@ -1,4 +1,4 @@
-import type { User as FirebaseUser } from 'firebase/auth';
+import { deleteUser, type User as FirebaseUser } from 'firebase/auth';
 import {
   Timestamp,
   collection,
@@ -9,6 +9,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -21,15 +22,28 @@ import {
   calculateApproxCityDistanceKm,
   formatLocationName,
 } from '../data/locations';
+import {
+  calculateAgeFromDob,
+  getTierEntitlements,
+  isAdultDob,
+  isSafeImageSource,
+  sanitizeText,
+} from '../utils/validation';
+import { primePhotoAssetCache } from '../components/SmartImage';
 import type {
+  AgeVerificationStatus,
   AuthUser,
   ChatMessage,
   EmergencyContact,
   Gender,
   GenderPreference,
+  LifestyleInfo,
   MatchConversation,
+  MembershipTier,
   ReceivedLike,
+  RelationshipIntention,
   SocialEvent,
+  SupportedLanguage,
   SwipeAction,
   SwipeResponse,
   UserBadge,
@@ -37,6 +51,7 @@ import type {
   UserProfile,
 } from '../types/dating';
 
+const PRIMARY_ADMIN_EMAIL = 'arshhpreet2@gmail.com';
 const DEFAULT_AVATAR =
   'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=700&q=80';
 const DEFAULT_EVENT_IMAGE =
@@ -53,7 +68,7 @@ const BADGE_CATALOG: Record<string, Omit<UserBadge, 'earnedAt'>> = {
   badge_verified: {
     id: 'badge_verified',
     name: 'Verified Profile',
-    description: 'Identity and photo verified',
+    description: 'Photo & age verified by moderators',
     icon: 'shield-check',
     color: '#6C63FF',
   },
@@ -65,6 +80,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   preferredCountry: '',
   preferredState: '',
   preferredCity: '',
+  preferredIntention: '',
+  preferredLanguage: 'en',
   genderPreference: 'everyone',
   showMe: true,
   notifications: {
@@ -72,10 +89,14 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
     messages: true,
     likes: true,
     events: true,
+    security: true,
+    verification: true,
+    push: false,
   },
   privacy: {
     showOnlineStatus: true,
     showDistance: true,
+    showReadReceipts: true,
     incognitoMode: false,
   },
 };
@@ -87,18 +108,24 @@ interface StoredPreferencesMap {
   preferredCountry?: string;
   preferredState?: string;
   preferredCity?: string;
+  preferredIntention?: string;
+  preferredLanguage?: SupportedLanguage;
   genderPreference: GenderPreference;
   showMe: boolean;
   notifMatches: boolean;
   notifMessages: boolean;
   notifLikes: boolean;
   notifEvents: boolean;
+  notifSecurity?: boolean;
+  notifVerification?: boolean;
+  notifPush?: boolean;
   showOnlineStatus: boolean;
   showDistance: boolean;
+  showReadReceipts?: boolean;
   incognitoMode: boolean;
 }
 
-function toIso(value: unknown): string {
+export function toIso(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
   if (value && typeof value === 'object' && 'toDate' in value) {
     const fn = (value as { toDate?: () => Date }).toDate;
@@ -112,12 +139,12 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function clampStr(val: unknown, maxLen: number, fallback = ''): string {
-  const s = typeof val === 'string' ? val.trim() : fallback;
+export function clampStr(val: unknown, maxLen: number, fallback = ''): string {
+  const s = typeof val === 'string' ? sanitizeText(val, maxLen) : fallback;
   return s.slice(0, maxLen);
 }
 
-function makeRandomId(prefix: string): string {
+export function makeRandomId(prefix: string): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
@@ -137,6 +164,10 @@ export function getCanonicalMatchId(uid1: string, uid2: string): {
 function prefsToStored(prefs: UserPreferences): StoredPreferencesMap {
   const min = Math.max(18, Math.min(100, Number(prefs.ageRange?.min) || 18));
   const max = Math.max(min, Math.min(100, Number(prefs.ageRange?.max) || 50));
+  const lang: SupportedLanguage =
+    prefs.preferredLanguage === 'hi' || prefs.preferredLanguage === 'pa'
+      ? prefs.preferredLanguage
+      : 'en';
   return {
     ageMin: min,
     ageMax: max,
@@ -144,6 +175,8 @@ function prefsToStored(prefs: UserPreferences): StoredPreferencesMap {
     preferredCountry: clampStr(prefs.preferredCountry || '', 80),
     preferredState: clampStr(prefs.preferredState || '', 80),
     preferredCity: clampStr(prefs.preferredCity || '', 80),
+    preferredIntention: clampStr(prefs.preferredIntention || '', 40),
+    preferredLanguage: lang,
     genderPreference: ['women', 'men', 'everyone'].includes(prefs.genderPreference)
       ? prefs.genderPreference
       : 'everyone',
@@ -152,23 +185,36 @@ function prefsToStored(prefs: UserPreferences): StoredPreferencesMap {
     notifMessages: prefs.notifications?.messages !== false,
     notifLikes: prefs.notifications?.likes !== false,
     notifEvents: prefs.notifications?.events !== false,
+    notifSecurity: prefs.notifications?.security !== false,
+    notifVerification: prefs.notifications?.verification !== false,
+    notifPush: Boolean(prefs.notifications?.push),
     showOnlineStatus: prefs.privacy?.showOnlineStatus !== false,
     showDistance: prefs.privacy?.showDistance !== false,
+    showReadReceipts: prefs.privacy?.showReadReceipts !== false,
     incognitoMode: Boolean(prefs.privacy?.incognitoMode),
   };
 }
 
 function storedToPrefs(raw?: Partial<StoredPreferencesMap> | null): UserPreferences {
   if (!raw) return structuredClone(DEFAULT_PREFERENCES);
+  const lang: SupportedLanguage =
+    raw.preferredLanguage === 'hi' || raw.preferredLanguage === 'pa'
+      ? raw.preferredLanguage
+      : 'en';
   return {
     ageRange: {
-      min: Number(raw.ageMin) || 21,
-      max: Number(raw.ageMax) || 38,
+      min: Math.max(18, Number(raw.ageMin) || 21),
+      max: Math.min(100, Number(raw.ageMax) || 38),
     },
     maxDistance: Number(raw.maxDistance) || 20000,
     preferredCountry: typeof raw.preferredCountry === 'string' ? raw.preferredCountry : '',
     preferredState: typeof raw.preferredState === 'string' ? raw.preferredState : '',
     preferredCity: typeof raw.preferredCity === 'string' ? raw.preferredCity : '',
+    preferredIntention:
+      typeof raw.preferredIntention === 'string'
+        ? (raw.preferredIntention as RelationshipIntention)
+        : '',
+    preferredLanguage: lang,
     genderPreference: (raw.genderPreference as GenderPreference) || 'everyone',
     showMe: raw.showMe !== false,
     notifications: {
@@ -176,10 +222,14 @@ function storedToPrefs(raw?: Partial<StoredPreferencesMap> | null): UserPreferen
       messages: raw.notifMessages !== false,
       likes: raw.notifLikes !== false,
       events: raw.notifEvents !== false,
+      security: raw.notifSecurity !== false,
+      verification: raw.notifVerification !== false,
+      push: Boolean(raw.notifPush),
     },
     privacy: {
       showOnlineStatus: raw.showOnlineStatus !== false,
       showDistance: raw.showDistance !== false,
+      showReadReceipts: raw.showReadReceipts !== false,
       incognitoMode: Boolean(raw.incognitoMode),
     },
   };
@@ -210,7 +260,7 @@ function extractLocationFields(data: Record<string, unknown>): {
   return { country, state, city, locationName: formatted };
 }
 
-function mapPublicProfile(
+export function mapPublicProfile(
   data: Record<string, unknown>,
   distanceOrigin?: { city?: string; state?: string; country?: string } | null,
   showDistance = true
@@ -222,25 +272,59 @@ function mapPublicProfile(
       ? calculateApproxCityDistanceKm(distanceOrigin, loc)
       : null;
 
+  const rawPhotoUrl = String(data.photoURL || DEFAULT_AVATAR);
+  const safePhotoUrl = isSafeImageSource(rawPhotoUrl) ? rawPhotoUrl : DEFAULT_AVATAR;
+  const rawPhotos = Array.isArray(data.photos)
+    ? (data.photos as unknown[])
+        .map((p) => String(p || ''))
+        .filter((p) => isSafeImageSource(p))
+    : [];
+
+  const verifiedBool = Boolean(data.isVerified);
+  const ageVerif: AgeVerificationStatus =
+    data.ageVerificationStatus === 'verified' || data.ageVerificationStatus === 'pending'
+      ? data.ageVerificationStatus
+      : verifiedBool
+        ? 'verified'
+        : 'self_declared';
+
   return {
     id: String(data.id || ''),
     name: String(data.name || 'ASH Member'),
     age: Number(data.age) || 18,
     gender: (data.gender as Gender) || 'other',
     bio: String(data.bio || ''),
-    photoURL: String(data.photoURL || DEFAULT_AVATAR),
-    photos: Array.isArray(data.photos) && data.photos.length > 0
-      ? (data.photos as string[])
-      : [String(data.photoURL || DEFAULT_AVATAR)],
+    photoURL: safePhotoUrl,
+    photos: rawPhotos.length > 0 ? rawPhotos : [safePhotoUrl],
     interests: Array.isArray(data.interests) ? (data.interests as string[]) : [],
     distance: approxDistance,
     occupation: String(data.occupation || ''),
+    education: typeof data.education === 'string' ? data.education : '',
+    languages: Array.isArray(data.languages) ? (data.languages as string[]) : [],
+    relationshipIntention:
+      typeof data.relationshipIntention === 'string'
+        ? (data.relationshipIntention as RelationshipIntention)
+        : '',
+    heightCm: typeof data.heightCm === 'number' ? data.heightCm : 0,
+    lifestyle:
+      data.lifestyle && typeof data.lifestyle === 'object'
+        ? (data.lifestyle as LifestyleInfo)
+        : {},
+    personalityType: typeof data.personalityType === 'string' ? data.personalityType : '',
     country: loc.country,
     state: loc.state,
     city: loc.city,
     locationName: loc.locationName,
-    isVerified: Boolean(data.isVerified),
+    isVerified: verifiedBool,
+    ageVerificationStatus: ageVerif,
+    isSuspended: Boolean(data.isSuspended),
+    membershipTier:
+      data.membershipTier === 'plus' || data.membershipTier === 'premium'
+        ? data.membershipTier
+        : 'free',
+    boostedUntil: typeof data.boostedUntil === 'string' ? data.boostedUntil : '',
     isOnline: Boolean(data.isOnline),
+    showMe: data.showMe !== false,
     createdAt,
     lastActive: toIso(data.lastActive),
   };
@@ -281,25 +365,49 @@ async function isBlockedBetween(uid1: string, uid2: string): Promise<boolean> {
   }
 }
 
+export async function logTechnicalError(
+  uid: string,
+  context: string,
+  message: string
+): Promise<void> {
+  if (!uid) return;
+  const logId = makeRandomId('err');
+  try {
+    await setDoc(doc(db, 'errorLogs', logId), {
+      id: logId,
+      uid,
+      context: clampStr(context, 100),
+      message: clampStr(message, 500),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // ignore recursive logging errors
+  }
+}
+
 export async function bootstrapUserProfile(
   fbUser: FirebaseUser,
   input: {
     name: string;
-    age: number;
+    dateOfBirth: string;
     gender: Gender;
     country: string;
     state: string;
     city: string;
+    interests?: string[];
+    relationshipIntention?: RelationshipIntention;
+    preferredLanguage?: SupportedLanguage;
   }
 ): Promise<AuthUser> {
   const cleanName = clampStr(input.name, 80);
   if (!cleanName) {
     throw new Error('Full name is required');
   }
-  const ageNum = Number(input.age);
-  if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+  if (!isAdultDob(input.dateOfBirth)) {
     throw new Error('You must be at least 18 years old to join ASH');
   }
+  const ageNum = calculateAgeFromDob(input.dateOfBirth) ?? 18;
+
   const cleanCountry = clampStr(input.country, 80);
   const cleanState = clampStr(input.state, 80);
   const cleanCity = clampStr(input.city, 80);
@@ -312,10 +420,39 @@ export async function bootstrapUserProfile(
     ? input.gender
     : 'other';
 
+  const cleanInterests = (
+    Array.isArray(input.interests) && input.interests.length > 0
+      ? input.interests
+      : ['chai', 'travel', 'music']
+  )
+    .map((i) => clampStr(i, 40).toLowerCase())
+    .filter(Boolean)
+    .slice(0, 15);
+
+  const intentionVal: RelationshipIntention = [
+    '',
+    'long-term',
+    'serious',
+    'marriage',
+    'casual',
+    'friends',
+    'figuring-out',
+  ].includes(input.relationshipIntention || '')
+    ? (input.relationshipIntention as RelationshipIntention)
+    : '';
+
+  const langVal: SupportedLanguage =
+    input.preferredLanguage === 'hi' || input.preferredLanguage === 'pa'
+      ? input.preferredLanguage
+      : 'en';
+
   const photo = clampStr(fbUser.photoURL || '', 500) || DEFAULT_AVATAR;
   const uid = fbUser.uid;
   const today = todayKey();
-  const defaultPrefs = structuredClone(DEFAULT_PREFERENCES);
+  const defaultPrefs: UserPreferences = {
+    ...structuredClone(DEFAULT_PREFERENCES),
+    preferredLanguage: langVal,
+  };
 
   const batch = writeBatch(db);
   const publicRef = doc(db, 'publicProfiles', uid);
@@ -329,13 +466,23 @@ export async function bootstrapUserProfile(
     bio: 'New to ASH! Excited to connect with genuine people.',
     photoURL: photo,
     photos: [photo],
-    interests: ['chai', 'travel', 'music'],
+    interests: cleanInterests,
     occupation: 'ASH Member',
+    education: '',
+    languages: [langVal === 'hi' ? 'Hindi' : langVal === 'pa' ? 'Punjabi' : 'English'],
+    relationshipIntention: intentionVal,
+    heightCm: 0,
+    lifestyle: {},
+    personalityType: '',
     country: cleanCountry,
     state: cleanState,
     city: cleanCity,
     locationName,
-    isVerified: false, // Server rules strictly forbid self-verification
+    isVerified: false,
+    ageVerificationStatus: 'self_declared',
+    isSuspended: false,
+    membershipTier: 'free',
+    boostedUntil: '',
     isOnline: true,
     showMe: true,
     createdAt: serverTimestamp(),
@@ -345,8 +492,11 @@ export async function bootstrapUserProfile(
   batch.set(privateRef, {
     uid,
     email: clampStr(fbUser.email || '', 160),
+    dateOfBirth: input.dateOfBirth.trim(),
+    membershipTier: 'free',
     isPremium: false,
     premiumPlan: 'none',
+    preferredLanguage: langVal,
     swipesUsedToday: 0,
     superLikesUsedToday: 0,
     lastSwipeDate: today,
@@ -354,6 +504,19 @@ export async function bootstrapUserProfile(
     preferences: prefsToStored(defaultPrefs),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
+  });
+
+  const welcomeNotifId = makeRandomId('notif');
+  batch.set(doc(db, 'notifications', welcomeNotifId), {
+    id: welcomeNotifId,
+    recipientUid: uid,
+    senderUid: '',
+    type: 'security',
+    title: 'Welcome to ASH',
+    body: 'Your account is active. Complete your profile and consider photo verification for added trust.',
+    read: false,
+    linkTab: 'profile',
+    createdAt: serverTimestamp(),
   });
 
   try {
@@ -386,55 +549,80 @@ export async function loadAuthUser(fbUser: FirebaseUser): Promise<AuthUser | nul
     return null;
   }
 
+  const [adminSnap, suspSnap] = await Promise.all([
+    getDoc(doc(db, 'admins', uid)).catch(() => null),
+    getDoc(doc(db, 'suspensions', uid)).catch(() => null),
+  ]);
+
+  const isPrimaryAdmin =
+    Boolean(fbUser.emailVerified) && fbUser.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
+  const isAdmin = isPrimaryAdmin || Boolean(adminSnap?.exists());
+
+  const suspension =
+    suspSnap?.exists() && suspSnap.data()?.active
+      ? {
+          active: true,
+          type: (suspSnap.data()?.type === 'banned' ? 'banned' : 'suspended') as
+            | 'suspended'
+            | 'banned',
+          reason: String(suspSnap.data()?.reason || 'Account restricted by moderation.'),
+        }
+      : null;
+
   const pubData = pubSnap.data();
   const privData = privSnap.data();
   const createdAt = toIso(pubData.createdAt);
   const today = todayKey();
   const isNewDay = privData.lastSwipeDate !== today;
 
-  // Touch lastActive non-blockingly when loading session
-  updateDoc(doc(db, 'publicProfiles', uid), {
-    isOnline: true,
-    lastActive: serverTimestamp(),
-  }).catch(() => {});
+  if (!suspension?.active) {
+    updateDoc(doc(db, 'publicProfiles', uid), {
+      isOnline: true,
+      lastActive: serverTimestamp(),
+    }).catch(() => {});
+  }
 
-  const badgeIds: string[] = Array.isArray(privData.badgeIds) ? privData.badgeIds : ['badge_early'];
+  const badgeIds: string[] = Array.isArray(privData.badgeIds)
+    ? privData.badgeIds
+    : ['badge_early'];
   const badges: UserBadge[] = badgeIds
     .map((id) => BADGE_CATALOG[id])
     .filter(Boolean)
     .map((b) => ({ ...b, earnedAt: createdAt }));
 
+  const tierRaw = privData.membershipTier;
+  const membershipTier: MembershipTier =
+    tierRaw === 'premium' || tierRaw === 'plus'
+      ? tierRaw
+      : privData.isPremium
+        ? 'premium'
+        : 'free';
+
   const planRaw = privData.premiumPlan;
   const premiumPlan =
     planRaw === 'trial' || planRaw === 'monthly' || planRaw === 'yearly' ? planRaw : null;
 
-  const loc = extractLocationFields(pubData);
+  const langRaw = privData.preferredLanguage;
+  const preferredLanguage: SupportedLanguage =
+    langRaw === 'hi' || langRaw === 'pa' ? langRaw : 'en';
+
+  const mappedPublic = mapPublicProfile(pubData);
 
   return {
-    id: uid,
-    name: String(pubData.name || fbUser.displayName || 'ASH Member'),
+    ...mappedPublic,
     email: String(privData.email || fbUser.email || ''),
-    age: Number(pubData.age) || 18,
-    gender: (pubData.gender as Gender) || 'other',
-    bio: String(pubData.bio || ''),
-    photoURL: String(pubData.photoURL || DEFAULT_AVATAR),
-    photos: Array.isArray(pubData.photos) ? (pubData.photos as string[]) : [DEFAULT_AVATAR],
-    interests: Array.isArray(pubData.interests) ? (pubData.interests as string[]) : [],
-    occupation: String(pubData.occupation || ''),
-    country: loc.country,
-    state: loc.state,
-    city: loc.city,
-    locationName: loc.locationName,
-    isVerified: Boolean(pubData.isVerified),
-    isOnline: Boolean(pubData.isOnline),
-    createdAt,
-    lastActive: toIso(pubData.lastActive),
+    dateOfBirth: typeof privData.dateOfBirth === 'string' ? privData.dateOfBirth : undefined,
     badges,
-    isPremium: Boolean(privData.isPremium),
+    membershipTier,
+    isPremium: membershipTier === 'premium' || Boolean(privData.isPremium),
     premiumPlan,
+    preferredLanguage,
     swipesUsedToday: isNewDay ? 0 : Number(privData.swipesUsedToday) || 0,
     superLikesUsedToday: isNewDay ? 0 : Number(privData.superLikesUsedToday) || 0,
     preferences: storedToPrefs(privData.preferences as StoredPreferencesMap),
+    isAdmin,
+    isPrimaryAdmin,
+    suspension,
   };
 }
 
@@ -460,11 +648,11 @@ export async function getDiscoverableProfiles(
     country?: string;
     state?: string;
     city?: string;
+    intention?: RelationshipIntention;
     sortBy?: string;
   }
 ): Promise<UserProfile[]> {
-  if (!currentUser) {
-    // Sample profiles are removed; real user profiles require sign-in to protect privacy
+  if (!currentUser || currentUser.suspension?.active) {
     return [];
   }
 
@@ -493,6 +681,10 @@ export async function getDiscoverableProfiles(
   const maxAge = filters?.maxAge ?? currentUser.preferences.ageRange.max ?? 100;
   const maxDistance = filters?.maxDistance ?? currentUser.preferences.maxDistance ?? 20000;
   const genderPref = filters?.gender ?? currentUser.preferences.genderPreference ?? 'everyone';
+  const intentionPref =
+    filters?.intention !== undefined
+      ? filters.intention
+      : currentUser.preferences.preferredIntention || '';
 
   const rawCityFilter = filters?.city;
   const isExploreOverseas = rawCityFilter === 'Overseas';
@@ -524,10 +716,12 @@ export async function getDiscoverableProfiles(
     .map((d) => mapPublicProfile(d.data(), distanceOrigin, showDistance))
     .filter((p) => {
       if (p.id === currentUser.id) return false;
+      if (p.isSuspended) return false;
       if (swipedIds.has(p.id) || blockedIds.has(p.id)) return false;
       if (p.age < Math.max(18, minAge) || p.age > maxAge) return false;
       if (genderPref === 'women' && p.gender !== 'woman') return false;
       if (genderPref === 'men' && p.gender !== 'man') return false;
+      if (intentionPref && p.relationshipIntention !== intentionPref) return false;
 
       if (isExploreOverseas) {
         const cLower = (p.country || '').trim().toLowerCase();
@@ -571,6 +765,10 @@ export async function getDiscoverableProfiles(
       return true;
     });
 
+  const nowMs = Date.now();
+  const isBoosted = (p: UserProfile) =>
+    Boolean(p.boostedUntil && new Date(p.boostedUntil).getTime() > nowMs);
+
   if (filters?.sortBy === 'distance') {
     return [...list].sort((a, b) => {
       const da = typeof a.distance === 'number' ? a.distance : Number.MAX_SAFE_INTEGER;
@@ -584,9 +782,11 @@ export async function getDiscoverableProfiles(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }
-  return [...list].sort(
-    (a, b) => new Date(b.lastActive).getTime() - new Date(a.lastActive).getTime()
-  );
+  return [...list].sort((a, b) => {
+    const boostDiff = Number(isBoosted(b)) - Number(isBoosted(a));
+    if (boostDiff !== 0) return boostDiff;
+    return new Date(b.lastActive).getTime() - new Date(a.lastActive).getTime();
+  });
 }
 
 export async function getTopPicks(currentUser: AuthUser): Promise<UserProfile[]> {
@@ -597,6 +797,7 @@ export async function getTopPicks(currentUser: AuthUser): Promise<UserProfile[]>
     country: '',
     state: '',
     city: '',
+    intention: '',
     gender: currentUser.preferences.genderPreference,
   });
   return [...candidates]
@@ -604,126 +805,150 @@ export async function getTopPicks(currentUser: AuthUser): Promise<UserProfile[]>
     .slice(0, 6);
 }
 
+/**
+ * Uses a Firestore transaction to prevent duplicate matches and safely handle
+ * simultaneous mutual likes.
+ */
 export async function recordSwipe(
   currentUser: AuthUser,
   targetProfile: UserProfile,
   action: SwipeAction
 ): Promise<SwipeResponse> {
+  if (currentUser.suspension?.active) {
+    throw new Error('Your account is currently suspended.');
+  }
+
   const uid = currentUser.id;
   const targetId = targetProfile.id;
   if (uid === targetId) {
     throw new Error('Cannot swipe on your own profile');
   }
 
-  const dailySwipeLimit = currentUser.isPremium ? Infinity : 50;
-  const dailySuperLimit = currentUser.isPremium ? 5 : 1;
-
-  if (action !== 'superlike' && currentUser.swipesUsedToday >= dailySwipeLimit) {
-    throw new Error('Daily swipe limit reached. Upgrade to Premium for unlimited swipes!');
+  const entitlements = getTierEntitlements(currentUser.membershipTier);
+  if (action !== 'superlike' && currentUser.swipesUsedToday >= entitlements.dailyLikes) {
+    throw new Error('Daily like limit reached. Upgrade to ASH Plus or Premium for more likes.');
   }
-  if (action === 'superlike' && currentUser.superLikesUsedToday >= dailySuperLimit) {
-    throw new Error('Daily super like limit reached');
+  if (action === 'superlike' && currentUser.superLikesUsedToday >= entitlements.dailySuperLikes) {
+    throw new Error('Daily Super Like limit reached.');
   }
 
   const nextSwipes = currentUser.swipesUsedToday + 1;
   const nextSupers =
-    action === 'superlike' ? currentUser.superLikesUsedToday + 1 : currentUser.superLikesUsedToday;
-
-  if (await isBlockedBetween(uid, targetId)) {
-    throw new Error('Cannot interact with a blocked user');
-  }
+    action === 'superlike'
+      ? currentUser.superLikesUsedToday + 1
+      : currentUser.superLikesUsedToday;
 
   const incomingLikeRef = doc(db, 'likes', `${targetId}_${uid}`);
   const outgoingLikeRef = doc(db, 'likes', `${uid}_${targetId}`);
   const { matchId, uidA, uidB } = getCanonicalMatchId(uid, targetId);
   const matchRef = doc(db, 'matches', matchId);
-
-  let incomingSnap;
-  let existingMatchSnap;
-  try {
-    [incomingSnap, existingMatchSnap] = await Promise.all([
-      getDoc(incomingLikeRef),
-      getDoc(matchRef),
-    ]);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `likes/${targetId}_${uid}`);
-  }
-
-  const isMutual =
-    (action === 'like' || action === 'superlike') &&
-    !existingMatchSnap.exists() &&
-    incomingSnap.exists() &&
-    incomingSnap.data()?.status === 'pending';
-
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'users', uid, 'swipes', targetId), {
-    ownerId: uid,
-    targetId,
-    action,
-    createdAt: serverTimestamp(),
-  });
-
-  batch.update(doc(db, 'users', uid), {
-    swipesUsedToday: nextSwipes,
-    superLikesUsedToday: nextSupers,
-    lastSwipeDate: todayKey(),
-    updatedAt: serverTimestamp(),
-  });
+  const block1Ref = doc(db, 'blocks', `${uid}_${targetId}`);
+  const block2Ref = doc(db, 'blocks', `${targetId}_${uid}`);
+  const swipeRef = doc(db, 'users', uid, 'swipes', targetId);
+  const userRef = doc(db, 'users', uid);
 
   let createdMatch: MatchConversation | undefined;
 
-  if (isMutual) {
-    batch.update(incomingLikeRef, {
-      status: 'matched',
-      updatedAt: serverTimestamp(),
+  try {
+    await runTransaction(db, async (tx) => {
+      const [b1, b2, existingMatchSnap, incomingSnap] = await Promise.all([
+        tx.get(block1Ref),
+        tx.get(block2Ref),
+        tx.get(matchRef),
+        tx.get(incomingLikeRef),
+      ]);
+
+      if (b1.exists() || b2.exists()) {
+        throw new Error('Cannot interact with a blocked user');
+      }
+
+      const isMutual =
+        (action === 'like' || action === 'superlike') &&
+        !existingMatchSnap.exists() &&
+        incomingSnap.exists() &&
+        incomingSnap.data()?.status === 'pending';
+
+      tx.set(swipeRef, {
+        ownerId: uid,
+        targetId,
+        action,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(userRef, {
+        swipesUsedToday: nextSwipes,
+        superLikesUsedToday: nextSupers,
+        lastSwipeDate: todayKey(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (isMutual) {
+        tx.update(incomingLikeRef, {
+          status: 'matched',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(outgoingLikeRef, {
+          id: `${uid}_${targetId}`,
+          fromUid: uid,
+          toUid: targetId,
+          type: action,
+          status: 'matched',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(matchRef, {
+          id: matchId,
+          uidA,
+          uidB,
+          chatThemeId: 'default',
+          lastMessageText: '',
+          lastMessageSenderId: '',
+          lastMessageAt: serverTimestamp(),
+          unreadA: 0,
+          unreadB: 0,
+          matchedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        createdMatch = {
+          matchId,
+          otherUser: targetProfile,
+          latestMessage: null,
+          unreadCount: 0,
+          matchedAt: new Date().toISOString(),
+          chatThemeId: 'default',
+        };
+      } else if ((action === 'like' || action === 'superlike') && !existingMatchSnap.exists()) {
+        tx.set(outgoingLikeRef, {
+          id: `${uid}_${targetId}`,
+          fromUid: uid,
+          toUid: targetId,
+          type: action,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
-    batch.set(outgoingLikeRef, {
-      id: `${uid}_${targetId}`,
-      fromUid: uid,
-      toUid: targetId,
-      type: action,
-      status: 'matched',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(matchRef, {
-      id: matchId,
-      uidA,
-      uidB,
-      chatThemeId: 'default',
-      lastMessageText: '',
-      lastMessageSenderId: '',
-      lastMessageAt: serverTimestamp(),
-      unreadA: 0,
-      unreadB: 0,
-      matchedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    createdMatch = {
-      matchId,
-      otherUser: targetProfile,
-      latestMessage: null,
-      unreadCount: 0,
-      matchedAt: new Date().toISOString(),
-      chatThemeId: 'default',
-    };
-  } else if ((action === 'like' || action === 'superlike') && !existingMatchSnap.exists()) {
-    const likeId = `${uid}_${targetId}`;
-    batch.set(outgoingLikeRef, {
-      id: likeId,
-      fromUid: uid,
-      toUid: targetId,
-      type: action,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('blocked')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/swipes/${targetId}`);
   }
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/swipes/${targetId}`);
+  if (createdMatch) {
+    const notifId = makeRandomId('notif');
+    setDoc(doc(db, 'notifications', notifId), {
+      id: notifId,
+      recipientUid: targetId,
+      senderUid: uid,
+      type: 'match',
+      title: `New Match with ${currentUser.name}!`,
+      body: 'You liked each other. Say hello!',
+      read: false,
+      linkTab: 'matches',
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
   }
 
   return {
@@ -741,6 +966,11 @@ export async function undoLastSwipe(
   targetId: string,
   lastAction: SwipeAction
 ): Promise<{ swipesUsedToday: number; superLikesUsedToday: number }> {
+  const entitlements = getTierEntitlements(currentUser.membershipTier);
+  if (!entitlements.canUndo) {
+    throw new Error('Undo swipe requires ASH Plus or ASH Premium.');
+  }
+
   const uid = currentUser.id;
   const nextSwipes = Math.max(0, currentUser.swipesUsedToday - 1);
   const nextSupers =
@@ -759,7 +989,6 @@ export async function undoLastSwipe(
     });
     await batch.commit();
 
-    // Remove pending outgoing like if it has not been acted on yet
     const outLikeRef = doc(db, 'likes', `${uid}_${targetId}`);
     const outLikeSnap = await getDoc(outLikeRef);
     if (outLikeSnap.exists() && outLikeSnap.data()?.status === 'pending') {
@@ -871,7 +1100,7 @@ export async function loadMatchesAndLikes(currentUser: AuthUser): Promise<{
   for (const d of pendingLikes) {
     const data = d.data();
     const liker = profileMap.get(String(data.fromUid));
-    if (!liker) continue;
+    if (!liker || liker.isSuspended) continue;
     receivedLikes.push({
       id: d.id,
       user: liker,
@@ -885,6 +1114,25 @@ export async function loadMatchesAndLikes(currentUser: AuthUser): Promise<{
   );
 
   return { matches, receivedLikes };
+}
+
+export function subscribeMatchesRealtime(
+  uid: string,
+  onChange: () => void
+): Unsubscribe {
+  const qA = query(collection(db, 'matches'), where('uidA', '==', uid));
+  const qB = query(collection(db, 'matches'), where('uidB', '==', uid));
+  const qLikes = query(collection(db, 'likes'), where('toUid', '==', uid));
+
+  const unsubA = onSnapshot(qA, () => onChange(), () => {});
+  const unsubB = onSnapshot(qB, () => onChange(), () => {});
+  const unsubLikes = onSnapshot(qLikes, () => onChange(), () => {});
+
+  return () => {
+    unsubA();
+    unsubB();
+    unsubLikes();
+  };
 }
 
 export async function respondToLike(
@@ -918,41 +1166,67 @@ export async function respondToLike(
   }
 
   const { matchId, uidA, uidB } = getCanonicalMatchId(uid, otherUser.id);
+  const matchRef = doc(db, 'matches', matchId);
+
   try {
-    const batch = writeBatch(db);
-    batch.update(likeRef, { status: 'matched', updatedAt: serverTimestamp() });
-    batch.set(doc(db, 'users', uid, 'swipes', otherUser.id), {
-      ownerId: uid,
-      targetId: otherUser.id,
-      action: 'like',
-      createdAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const [likeSnap, existingMatchSnap] = await Promise.all([
+        tx.get(likeRef),
+        tx.get(matchRef),
+      ]);
+      if (!likeSnap.exists() || likeSnap.data()?.status !== 'pending') {
+        throw new Error('This like is no longer active');
+      }
+      if (existingMatchSnap.exists()) {
+        return;
+      }
+
+      tx.update(likeRef, { status: 'matched', updatedAt: serverTimestamp() });
+      tx.set(doc(db, 'users', uid, 'swipes', otherUser.id), {
+        ownerId: uid,
+        targetId: otherUser.id,
+        action: 'like',
+        createdAt: serverTimestamp(),
+      });
+      tx.set(doc(db, 'likes', `${uid}_${otherUser.id}`), {
+        id: `${uid}_${otherUser.id}`,
+        fromUid: uid,
+        toUid: otherUser.id,
+        type: 'like',
+        status: 'matched',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(matchRef, {
+        id: matchId,
+        uidA,
+        uidB,
+        chatThemeId: 'default',
+        lastMessageText: '',
+        lastMessageSenderId: '',
+        lastMessageAt: serverTimestamp(),
+        unreadA: 0,
+        unreadB: 0,
+        matchedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     });
-    batch.set(doc(db, 'likes', `${uid}_${otherUser.id}`), {
-      id: `${uid}_${otherUser.id}`,
-      fromUid: uid,
-      toUid: otherUser.id,
-      type: 'like',
-      status: 'matched',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'matches', matchId), {
-      id: matchId,
-      uidA,
-      uidB,
-      chatThemeId: 'default',
-      lastMessageText: '',
-      lastMessageSenderId: '',
-      lastMessageAt: serverTimestamp(),
-      unreadA: 0,
-      unreadB: 0,
-      matchedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `matches/${matchId}`);
   }
+
+  const notifId = makeRandomId('notif');
+  setDoc(doc(db, 'notifications', notifId), {
+    id: notifId,
+    recipientUid: otherUser.id,
+    senderUid: uid,
+    type: 'match',
+    title: `New Match with ${currentUser.name}!`,
+    body: 'You matched! Start a real-time conversation.',
+    read: false,
+    linkTab: 'matches',
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
 
   return {
     isMatch: true,
@@ -977,7 +1251,8 @@ export async function deleteMatch(matchId: string): Promise<void> {
 
 export function subscribeMatchMessages(
   matchId: string,
-  onMessages: (messages: ChatMessage[]) => void
+  onMessages: (messages: ChatMessage[]) => void,
+  onError?: () => void
 ): Unsubscribe {
   const path = `matches/${matchId}/messages`;
   const q = query(collection(db, 'matches', matchId, 'messages'), orderBy('createdAt', 'asc'));
@@ -1006,12 +1281,59 @@ export function subscribeMatchMessages(
       onMessages(msgs);
     },
     (error) => {
+      if (onError) {
+        onError();
+        return;
+      }
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
 }
 
-export async function markMatchRead(matchId: string, uid: string): Promise<void> {
+export async function setTypingStatus(
+  matchId: string,
+  uid: string,
+  isTyping: boolean
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'matches', matchId, 'typing', uid), {
+      uid,
+      matchId,
+      isTyping,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-critical if match was unmatched or closed
+  }
+}
+
+export function subscribeTypingStatus(
+  matchId: string,
+  otherUid: string,
+  onTyping: (typing: boolean) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'matches', matchId, 'typing', otherUid),
+    (snap) => {
+      if (!snap.exists()) {
+        onTyping(false);
+        return;
+      }
+      const data = snap.data();
+      const updatedMs = new Date(toIso(data.updatedAt)).getTime();
+      const isFresh = Date.now() - updatedMs < 15000;
+      onTyping(Boolean(data.isTyping) && isFresh);
+    },
+    () => onTyping(false)
+  );
+}
+
+export async function markMatchRead(
+  matchId: string,
+  uid: string,
+  unreadPartnerMessageIds: string[] = [],
+  sendReadReceipts = true
+): Promise<void> {
   try {
     const matchRef = doc(db, 'matches', matchId);
     const snap = await getDoc(matchRef);
@@ -1019,11 +1341,28 @@ export async function markMatchRead(matchId: string, uid: string): Promise<void>
     const data = snap.data();
     const isA = data.uidA === uid;
     const currentUnread = isA ? Number(data.unreadA) : Number(data.unreadB);
+    const batch = writeBatch(db);
+    let hasWrites = false;
+
     if (currentUnread > 0) {
-      await updateDoc(matchRef, {
+      batch.update(matchRef, {
         ...(isA ? { unreadA: 0 } : { unreadB: 0 }),
         updatedAt: serverTimestamp(),
       });
+      hasWrites = true;
+    }
+
+    if (sendReadReceipts && unreadPartnerMessageIds.length > 0) {
+      for (const msgId of unreadPartnerMessageIds.slice(0, 25)) {
+        batch.update(doc(db, 'matches', matchId, 'messages', msgId), {
+          read: true,
+        });
+        hasWrites = true;
+      }
+    }
+
+    if (hasWrites) {
+      await batch.commit();
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `matches/${matchId}`);
@@ -1034,15 +1373,19 @@ export async function sendChatMessage(
   matchId: string,
   uid: string,
   otherUid: string,
+  senderName: string,
   payload: { content: string; type?: 'text' | 'image'; imageUrl?: string; scheduledFor?: string }
 ): Promise<void> {
   const { uidA, uidB } = getCanonicalMatchId(uid, otherUid);
   const messageId = makeRandomId('msg');
   const cleanContent = clampStr(payload.content, 2000);
-  const cleanImageUrl = clampStr(payload.imageUrl || '', 500);
+  const cleanImageUrl = typeof payload.imageUrl === 'string' ? payload.imageUrl.trim().slice(0, 90000) : '';
   const cleanScheduled = clampStr(payload.scheduledFor || '', 80);
   const msgType = payload.type === 'image' ? 'image' : 'text';
 
+  if (msgType === 'image' && (!cleanImageUrl || !isSafeImageSource(cleanImageUrl))) {
+    throw new Error('Invalid or unsafe image URL.');
+  }
   if (!cleanContent && !cleanImageUrl) {
     throw new Error('Message content is required');
   }
@@ -1050,7 +1393,7 @@ export async function sendChatMessage(
   try {
     const matchRef = doc(db, 'matches', matchId);
     const matchSnap = await getDoc(matchRef);
-    if (!matchSnap.exists()) throw new Error('Match not found');
+    if (!matchSnap.exists()) throw new Error('Match no longer exists');
     const matchData = matchSnap.data();
 
     const isSenderA = uid === uidA;
@@ -1082,7 +1425,27 @@ export async function sendChatMessage(
       updatedAt: serverTimestamp(),
     });
 
+    batch.set(doc(db, 'matches', matchId, 'typing', uid), {
+      uid,
+      matchId,
+      isTyping: false,
+      updatedAt: serverTimestamp(),
+    });
+
     await batch.commit();
+
+    const notifId = makeRandomId('notif');
+    setDoc(doc(db, 'notifications', notifId), {
+      id: notifId,
+      recipientUid: otherUid,
+      senderUid: uid,
+      type: 'message',
+      title: `Message from ${clampStr(senderName, 60)}`,
+      body: clampStr(cleanContent || 'Sent you a photo', 200),
+      read: false,
+      linkTab: 'matches',
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `matches/${matchId}/messages/${messageId}`);
   }
@@ -1129,16 +1492,58 @@ export async function updateChatTheme(matchId: string, themeId: string): Promise
   }
 }
 
+export async function saveUploadedPhotoAsset(
+  uid: string,
+  input: {
+    galleryDataUrl: string;
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+    byteSize: number;
+    sha256: string;
+  }
+): Promise<string> {
+  const assetId = makeRandomId('img');
+  try {
+    await setDoc(doc(db, 'photoAssets', assetId), {
+      id: assetId,
+      ownerUid: uid,
+      mimeType: input.mimeType,
+      dataUrl: input.galleryDataUrl,
+      byteSize: input.byteSize,
+      sha256: input.sha256,
+      createdAt: serverTimestamp(),
+    });
+    primePhotoAssetCache(assetId, input.galleryDataUrl);
+    return `asset:${assetId}`;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `photoAssets/${assetId}`);
+  }
+}
+
+export async function deleteUploadedPhotoAsset(assetRef: string): Promise<void> {
+  if (!assetRef.startsWith('asset:')) return;
+  const assetId = assetRef.slice('asset:'.length);
+  try {
+    await deleteDoc(doc(db, 'photoAssets', assetId));
+  } catch {
+    // ignore if already deleted
+  }
+}
+
 export async function updateProfileDetails(
   currentUser: AuthUser,
   updates: {
     name?: string;
     age?: number;
     occupation?: string;
+    education?: string;
+    languages?: string[];
+    relationshipIntention?: RelationshipIntention;
+    heightCm?: number;
+    lifestyle?: LifestyleInfo;
+    personalityType?: string;
     country?: string;
     state?: string;
     city?: string;
-    locationName?: string;
     bio?: string;
     photoURL?: string;
     photos?: string[];
@@ -1165,25 +1570,54 @@ export async function updateProfileDetails(
     160
   );
 
-  const nextPhotoURL = clampStr(updates.photoURL ?? currentUser.photoURL, 500) || DEFAULT_AVATAR;
-  const basePhotos = Array.isArray(updates.photos) ? updates.photos : currentUser.photos;
-  const mergedPhotos = basePhotos.includes(nextPhotoURL)
-    ? basePhotos
-    : [nextPhotoURL, ...basePhotos];
-  const cleanPhotos = mergedPhotos
-    .map((p) => clampStr(p, 500))
-    .filter(Boolean)
+  const rawPhotos = Array.isArray(updates.photos) ? updates.photos : currentUser.photos;
+  const cleanPhotos = rawPhotos
+    .map((p) => (typeof p === 'string' ? p.trim().slice(0, 500) : ''))
+    .filter((p) => Boolean(p) && isSafeImageSource(p))
     .slice(0, 6);
 
+  const candidatePrimary =
+    typeof updates.photoURL === 'string' && isSafeImageSource(updates.photoURL)
+      ? updates.photoURL.trim().slice(0, 90000)
+      : currentUser.photoURL;
+
+  const nextPhotoURL = candidatePrimary || cleanPhotos[0] || DEFAULT_AVATAR;
+  if (cleanPhotos.length === 0) {
+    cleanPhotos.push(nextPhotoURL.slice(0, 500));
+  }
+
   const cleanInterests = (Array.isArray(updates.interests) ? updates.interests : currentUser.interests)
-    .map((i) => clampStr(i, 40))
+    .map((i) => clampStr(i, 40).toLowerCase())
     .filter(Boolean)
     .slice(0, 15);
+
+  const cleanLanguages = (Array.isArray(updates.languages) ? updates.languages : currentUser.languages || [])
+    .map((l) => clampStr(l, 40))
+    .filter(Boolean)
+    .slice(0, 12);
+
+  const nextHeight = Number(updates.heightCm ?? currentUser.heightCm ?? 0);
+  const validHeight =
+    nextHeight === 0 || (nextHeight >= 100 && nextHeight <= 250) ? nextHeight : 0;
+
+  const life = updates.lifestyle ?? currentUser.lifestyle ?? {};
+  const cleanLifestyle: LifestyleInfo = {
+    smoking: clampStr(life.smoking || '', 40),
+    drinking: clampStr(life.drinking || '', 40),
+    diet: clampStr(life.diet || '', 40),
+    workout: clampStr(life.workout || '', 40),
+  };
 
   const payload = {
     name: cleanName,
     age: ageNum,
     occupation: clampStr(updates.occupation ?? currentUser.occupation ?? '', 80),
+    education: clampStr(updates.education ?? currentUser.education ?? '', 100),
+    languages: cleanLanguages,
+    relationshipIntention: (updates.relationshipIntention ?? currentUser.relationshipIntention ?? '') as RelationshipIntention,
+    heightCm: validHeight,
+    lifestyle: cleanLifestyle,
+    personalityType: clampStr(updates.personalityType ?? currentUser.personalityType ?? '', 40),
     country: nextCountry,
     state: nextState,
     city: nextCity,
@@ -1196,7 +1630,6 @@ export async function updateProfileDetails(
   };
 
   try {
-    // Notice: isVerified is intentionally NEVER sent or modifiable from client
     await updateDoc(doc(db, 'publicProfiles', uid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
@@ -1204,17 +1637,7 @@ export async function updateProfileDetails(
 
   return {
     ...currentUser,
-    name: payload.name,
-    age: payload.age,
-    occupation: payload.occupation,
-    country: payload.country,
-    state: payload.state,
-    city: payload.city,
-    locationName: payload.locationName,
-    bio: payload.bio,
-    photoURL: payload.photoURL,
-    photos: payload.photos,
-    interests: payload.interests,
+    ...payload,
     lastActive: new Date().toISOString(),
   };
 }
@@ -1224,17 +1647,28 @@ export async function updateUserPreferences(
   preferences: UserPreferences
 ): Promise<UserPreferences> {
   const uid = currentUser.id;
-  const stored = prefsToStored(preferences);
+  const entitlements = getTierEntitlements(currentUser.membershipTier);
+
+  const safePrefs: UserPreferences = {
+    ...preferences,
+    privacy: {
+      ...preferences.privacy,
+      incognitoMode: entitlements.canIncognito ? preferences.privacy.incognitoMode : false,
+    },
+  };
+
+  const stored = prefsToStored(safePrefs);
   const normalized = storedToPrefs(stored);
 
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'users', uid), {
       preferences: stored,
+      preferredLanguage: normalized.preferredLanguage || 'en',
       updatedAt: serverTimestamp(),
     });
     batch.update(doc(db, 'publicProfiles', uid), {
-      showMe: stored.showMe,
+      showMe: stored.incognitoMode ? false : stored.showMe,
       isOnline: stored.showOnlineStatus,
       lastActive: serverTimestamp(),
     });
@@ -1244,6 +1678,67 @@ export async function updateUserPreferences(
   }
 
   return normalized;
+}
+
+export async function exportUserAccountData(currentUser: AuthUser): Promise<Record<string, unknown>> {
+  const uid = currentUser.id;
+  const [pubSnap, privSnap, swipesSnap, contactsSnap, blocksSnap, likesOutSnap, notifsSnap, verifSnap] =
+    await Promise.all([
+      getDoc(doc(db, 'publicProfiles', uid)),
+      getDoc(doc(db, 'users', uid)),
+      getDocs(collection(db, 'users', uid, 'swipes')),
+      getDocs(collection(db, 'users', uid, 'emergencyContacts')),
+      getDocs(query(collection(db, 'blocks'), where('blockerUid', '==', uid))),
+      getDocs(query(collection(db, 'likes'), where('fromUid', '==', uid))),
+      getDocs(query(collection(db, 'notifications'), where('recipientUid', '==', uid))),
+      getDoc(doc(db, 'verificationRequests', uid)).catch(() => null),
+    ]);
+
+  return {
+    exportedAt: new Date().toISOString(),
+    uid,
+    publicProfile: pubSnap.exists() ? pubSnap.data() : null,
+    privateAccount: privSnap.exists() ? privSnap.data() : null,
+    swipes: swipesSnap.docs.map((d) => d.data()),
+    emergencyContacts: contactsSnap.docs.map((d) => d.data()),
+    blockedUsers: blocksSnap.docs.map((d) => d.data()),
+    outgoingLikes: likesOutSnap.docs.map((d) => d.data()),
+    notifications: notifsSnap.docs.map((d) => d.data()),
+    verificationRequest: verifSnap?.exists() ? verifSnap.data() : null,
+  };
+}
+
+export async function deleteUserAccountAndData(fbUser: FirebaseUser): Promise<void> {
+  const uid = fbUser.uid;
+  const [swipesSnap, contactsSnap, assetsSnap, notifsSnap, blocksSnap, matchesASnap, matchesBSnap, pendingLikesSnap] =
+    await Promise.all([
+      getDocs(collection(db, 'users', uid, 'swipes')),
+      getDocs(collection(db, 'users', uid, 'emergencyContacts')),
+      getDocs(query(collection(db, 'photoAssets'), where('ownerUid', '==', uid))),
+      getDocs(query(collection(db, 'notifications'), where('recipientUid', '==', uid))),
+      getDocs(query(collection(db, 'blocks'), where('blockerUid', '==', uid))),
+      getDocs(query(collection(db, 'matches'), where('uidA', '==', uid))),
+      getDocs(query(collection(db, 'matches'), where('uidB', '==', uid))),
+      getDocs(query(collection(db, 'likes'), where('fromUid', '==', uid))),
+    ]);
+
+  const batch = writeBatch(db);
+  for (const d of swipesSnap.docs) batch.delete(d.ref);
+  for (const d of contactsSnap.docs) batch.delete(d.ref);
+  for (const d of assetsSnap.docs) batch.delete(d.ref);
+  for (const d of notifsSnap.docs) batch.delete(d.ref);
+  for (const d of blocksSnap.docs) batch.delete(d.ref);
+  for (const d of matchesASnap.docs) batch.delete(d.ref);
+  for (const d of matchesBSnap.docs) batch.delete(d.ref);
+  for (const d of pendingLikesSnap.docs) {
+    if (d.data()?.status === 'pending') batch.delete(d.ref);
+  }
+  batch.delete(doc(db, 'verificationRequests', uid));
+  batch.delete(doc(db, 'publicProfiles', uid));
+  batch.delete(doc(db, 'users', uid));
+
+  await batch.commit();
+  await deleteUser(fbUser);
 }
 
 export async function loadEvents(
@@ -1441,42 +1936,5 @@ export async function removeEmergencyContact(uid: string, contactId: string): Pr
     await deleteDoc(doc(db, 'users', uid, 'emergencyContacts', contactId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}/emergencyContacts/${contactId}`);
-  }
-}
-
-export async function reportAndMaybeBlockUser(
-  uid: string,
-  targetUid: string,
-  reason: string,
-  blockUser: boolean
-): Promise<void> {
-  const reportId = makeRandomId('rep');
-  try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'reports', reportId), {
-      id: reportId,
-      reporterUid: uid,
-      targetUid,
-      reason: clampStr(reason || 'Inappropriate behavior', 200),
-      createdAt: serverTimestamp(),
-    });
-    if (blockUser) {
-      const blockId = `${uid}_${targetUid}`;
-      batch.set(doc(db, 'blocks', blockId), {
-        id: blockId,
-        blockerUid: uid,
-        blockedUid: targetUid,
-        createdAt: serverTimestamp(),
-      });
-      const { matchId } = getCanonicalMatchId(uid, targetUid);
-      const matchRef = doc(db, 'matches', matchId);
-      const matchSnap = await getDoc(matchRef);
-      if (matchSnap.exists()) {
-        batch.delete(matchRef);
-      }
-    }
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `reports/${reportId}`);
   }
 }

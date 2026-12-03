@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, Flame, MailCheck, X } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, Flame, KeyRound, MailCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { calculateAgeFromDob, getMaxAdultDob, isAdultDob } from '../utils/validation';
 import { LocationFields } from './LocationFields';
-import type { Gender } from '../types/dating';
+import type { Gender, RelationshipIntention, SupportedLanguage } from '../types/dating';
 
 export type LoginPromptReason = 'like' | 'superlike' | 'view' | 'limit' | 'banner' | 'matches';
 
@@ -38,9 +40,11 @@ const PROMPT_COPY: Record<LoginPromptReason, { title: string; subtitle: string }
   },
   banner: {
     title: 'Welcome to ASH',
-    subtitle: 'Connect with verified Indian singles across India and the global Indian community.',
+    subtitle: 'Connect with genuine Indian singles across India and the global Indian community.',
   },
 };
+
+const QUICK_INTERESTS = ['music', 'travel', 'chai', 'food', 'fitness', 'movies', 'books', 'art'];
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   open,
@@ -59,15 +63,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     completeOnboarding,
     resendVerificationEmail,
     checkEmailVerified,
+    sendPasswordReset,
     logout,
   } = useAuth();
   const { isDark } = useTheme();
-  const [isLogin, setIsLogin] = useState(true);
+  const { language, setLanguage } = useLanguage();
+
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [age, setAge] = useState('25');
+  const [dateOfBirth, setDateOfBirth] = useState('1999-01-15');
   const [gender, setGender] = useState<Gender>('woman');
+  const [relationshipIntention, setRelationshipIntention] = useState<RelationshipIntention>('long-term');
+  const [selectedInterests, setSelectedInterests] = useState<string[]>(['chai', 'music', 'travel']);
   const [country, setCountry] = useState('');
   const [state, setState] = useState('');
   const [city, setCity] = useState('');
@@ -87,15 +96,35 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   if (!open) return null;
 
   const copy = PROMPT_COPY[reason];
+  const maxDob = getMaxAdultDob();
+  const computedAge = calculateAgeFromDob(dateOfBirth);
+
+  const toggleInterest = (tag: string) => {
+    setSelectedInterests((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : prev.length < 8 ? [...prev, tag] : prev
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfoMsg(null);
 
-    if (!isLogin) {
-      const ageNum = Number(age);
-      if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+    if (mode === 'reset') {
+      setSubmitting(true);
+      try {
+        await sendPasswordReset(email);
+        setInfoMsg('Password reset link sent! Check your email inbox.');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to send reset link');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'register') {
+      if (!isAdultDob(dateOfBirth)) {
         setError('You must be at least 18 years old to create an ASH account.');
         return;
       }
@@ -111,7 +140,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
     setSubmitting(true);
     try {
-      if (isLogin) {
+      if (mode === 'login') {
         await loginWithEmail(email, password);
         onSuccess?.();
         onClose();
@@ -120,11 +149,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           email,
           password,
           name,
-          age: Number(age),
+          dateOfBirth,
           gender,
           country: country.trim(),
           state: state.trim(),
           city: city.trim(),
+          interests: selectedInterests,
+          relationshipIntention,
+          preferredLanguage: language,
         });
         if (res === 'signed_in') {
           onSuccess?.();
@@ -160,8 +192,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const handleOnboardingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const ageNum = Number(age);
-    if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+    if (!isAdultDob(dateOfBirth)) {
       setError('You must be at least 18 years old to join ASH.');
       return;
     }
@@ -177,11 +208,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     try {
       await completeOnboarding({
         name: name.trim(),
-        age: ageNum,
+        dateOfBirth,
         gender,
         country: country.trim(),
         state: state.trim(),
         city: city.trim(),
+        interests: selectedInterests,
+        relationshipIntention,
+        preferredLanguage: language,
       });
       onSuccess?.();
       onClose();
@@ -231,6 +265,115 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     await logout();
   };
 
+  const inputClass = `w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+    isDark
+      ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
+      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+  }`;
+
+  const renderRegistrationDetails = () => (
+    <>
+      <input
+        type="text"
+        required
+        maxLength={80}
+        placeholder="Full Name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        className={inputClass}
+      />
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-[11px] font-bold mb-1 text-[#9B9BC0]">
+            Date of Birth {computedAge !== null ? `(${computedAge} yrs)` : ''}
+          </label>
+          <input
+            type="date"
+            required
+            max={maxDob}
+            min="1926-01-01"
+            value={dateOfBirth}
+            onChange={(e) => setDateOfBirth(e.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] font-bold mb-1 text-[#9B9BC0]">Gender</label>
+          <select
+            value={gender}
+            onChange={(e) => setGender(e.target.value as Gender)}
+            className={inputClass}
+          >
+            <option value="woman">Woman</option>
+            <option value="man">Man</option>
+            <option value="non-binary">Non-binary</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-bold mb-1 text-[#9B9BC0]">
+          Looking For (Relationship Intention)
+        </label>
+        <select
+          value={relationshipIntention}
+          onChange={(e) => setRelationshipIntention(e.target.value as RelationshipIntention)}
+          className={inputClass}
+        >
+          <option value="long-term">Long-term Partner</option>
+          <option value="serious">Serious Relationship</option>
+          <option value="marriage">Marriage-minded</option>
+          <option value="casual">Casual Dating</option>
+          <option value="friends">New Friends</option>
+          <option value="figuring-out">Still Figuring It Out</option>
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-bold mb-1.5 text-[#9B9BC0]">
+          Interests ({selectedInterests.length}/8)
+        </label>
+        <div className="flex flex-wrap gap-1.5">
+          {QUICK_INTERESTS.map((tag) => {
+            const active = selectedInterests.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => toggleInterest(tag)}
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold border capitalize transition cursor-pointer ${
+                  active
+                    ? 'bg-[#6C63FF] border-[#6C63FF] text-white'
+                    : isDark
+                      ? 'bg-[#232342] border-[#3A3A5C] text-[#9B9BC0]'
+                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6B7194]'
+                }`}
+              >
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <LocationFields
+        country={country}
+        state={state}
+        city={city}
+        required
+        compact
+        allowGeolocation
+        onChange={(loc) => {
+          setCountry(loc.country);
+          setState(loc.state);
+          setCity(loc.city);
+        }}
+      />
+    </>
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
       <div
@@ -242,14 +385,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           className="px-6 pt-6 pb-5 text-white relative"
           style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
         >
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="absolute top-4 right-4 flex items-center gap-2">
+            <select
+              aria-label="App language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+              className="px-2 py-1 rounded-lg bg-white/20 text-white text-xs font-bold outline-none cursor-pointer"
+            >
+              <option value="en" className="text-[#1A1A2E]">EN</option>
+              <option value="hi" className="text-[#1A1A2E]">हिंदी</option>
+              <option value="pa" className="text-[#1A1A2E]">ਪੰਜਾਬੀ</option>
+            </select>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
           <div className="flex items-center gap-2 mb-2">
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
               <Flame className="w-5 h-5 text-white" />
@@ -263,14 +418,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               ? 'Verify Your Email'
               : needsOnboarding
                 ? 'Complete Your Profile'
-                : copy.title}
+                : mode === 'reset'
+                  ? 'Reset Password'
+                  : copy.title}
           </h2>
           <p className="text-sm text-white/85 mt-1 leading-relaxed">
             {needsVerification
               ? `We sent a verification link to ${firebaseUser?.email || 'your email'}.`
               : needsOnboarding
-                ? 'Confirm your name, age (18+ required), gender, and city to finish creating your ASH account.'
-                : copy.subtitle}
+                ? 'Confirm your date of birth (18+ required), gender, preferences, and city to finish your ASH account.'
+                : mode === 'reset'
+                  ? 'Enter your account email and we will send a password recovery link.'
+                  : copy.subtitle}
           </p>
         </div>
 
@@ -329,61 +488,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
           ) : needsOnboarding ? (
             <form onSubmit={handleOnboardingSubmit} className="space-y-3">
-              <input
-                type="text"
-                required
-                maxLength={80}
-                placeholder="Full Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                  isDark
-                    ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
-                    : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                }`}
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="number"
-                  min={18}
-                  max={100}
-                  required
-                  placeholder="Age (18+)"
-                  value={age}
-                  onChange={(e) => setAge(e.target.value)}
-                  className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                    isDark
-                      ? 'bg-[#232342] border-[#3A3A5C] text-white'
-                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                  }`}
-                />
-                <select
-                  value={gender}
-                  onChange={(e) => setGender(e.target.value as Gender)}
-                  className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                    isDark
-                      ? 'bg-[#232342] border-[#3A3A5C] text-white'
-                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                  }`}
-                >
-                  <option value="woman">Woman</option>
-                  <option value="man">Man</option>
-                  <option value="non-binary">Non-binary</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-              <LocationFields
-                country={country}
-                state={state}
-                city={city}
-                required
-                compact
-                onChange={(loc) => {
-                  setCountry(loc.country);
-                  setState(loc.state);
-                  setCity(loc.city);
-                }}
-              />
+              {renderRegistrationDetails()}
               <button
                 type="submit"
                 disabled={submitting}
@@ -400,9 +505,42 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 Cancel &amp; Sign Out
               </button>
             </form>
+          ) : mode === 'reset' ? (
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <div className="relative">
+                <input
+                  type="email"
+                  required
+                  maxLength={160}
+                  placeholder="Enter your registered email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-3.5 rounded-xl font-bold text-white shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>{submitting ? 'Sending...' : 'Send Password Reset Link'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                  setInfoMsg(null);
+                }}
+                className="w-full text-sm font-semibold text-[#6C63FF] hover:underline cursor-pointer pt-1"
+              >
+                Back to Sign In
+              </button>
+            </form>
           ) : (
             <>
-              {/* Google Sign-In */}
               <button
                 type="button"
                 disabled={submitting}
@@ -439,71 +577,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <span
                   className={`text-xs font-semibold uppercase ${isDark ? 'text-[#9B9BC0]' : 'text-[#9CA3C0]'}`}
                 >
-                  or {isLogin ? 'sign in with email' : 'create account'}
+                  or {mode === 'login' ? 'sign in with email' : 'create account'}
                 </span>
                 <div className={`flex-1 h-px ${isDark ? 'bg-[#3A3A5C]' : 'bg-[#E8EAF6]'}`} />
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-3">
-                {!isLogin && (
-                  <>
-                    <input
-                      type="text"
-                      required
-                      maxLength={80}
-                      placeholder="Full Name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                        isDark
-                          ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
-                          : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                      }`}
-                    />
-                    <div className="grid grid-cols-2 gap-3">
-                      <input
-                        type="number"
-                        min={18}
-                        max={100}
-                        required
-                        placeholder="Age (18+)"
-                        value={age}
-                        onChange={(e) => setAge(e.target.value)}
-                        className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                          isDark
-                            ? 'bg-[#232342] border-[#3A3A5C] text-white'
-                            : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                        }`}
-                      />
-                      <select
-                        value={gender}
-                        onChange={(e) => setGender(e.target.value as Gender)}
-                        className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                          isDark
-                            ? 'bg-[#232342] border-[#3A3A5C] text-white'
-                            : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                        }`}
-                      >
-                        <option value="woman">Woman</option>
-                        <option value="man">Man</option>
-                        <option value="non-binary">Non-binary</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </div>
-                    <LocationFields
-                      country={country}
-                      state={state}
-                      city={city}
-                      required
-                      compact
-                      onChange={(loc) => {
-                        setCountry(loc.country);
-                        setState(loc.state);
-                        setCity(loc.city);
-                      }}
-                    />
-                  </>
-                )}
+                {mode === 'register' && renderRegistrationDetails()}
 
                 <input
                   type="email"
@@ -512,11 +592,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   placeholder="Email address"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                    isDark
-                      ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
-                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                  }`}
+                  className={inputClass}
                 />
 
                 <div className="relative">
@@ -527,11 +603,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     placeholder="Password (min. 6 characters)"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className={`w-full px-4 py-3 pr-11 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                      isDark
-                        ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
-                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                    }`}
+                    className={`${inputClass} pr-11`}
                   />
                   <button
                     type="button"
@@ -542,27 +614,55 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </button>
                 </div>
 
+                {mode === 'login' && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setError(null);
+                        setInfoMsg(null);
+                      }}
+                      className="text-xs font-semibold text-[#6C63FF] hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={submitting}
                   className="w-full py-3.5 rounded-xl font-bold text-white shadow-md transition active:scale-[0.99] cursor-pointer disabled:opacity-60"
                   style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
                 >
-                  {submitting ? 'Please wait...' : isLogin ? 'Sign In' : 'Create Free Account'}
+                  {submitting
+                    ? 'Please wait...'
+                    : mode === 'login'
+                      ? 'Sign In'
+                      : 'Create Free Account'}
                 </button>
+
+                {mode === 'register' && (
+                  <p className={`text-[11px] text-center leading-relaxed ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
+                    By creating an account, you confirm you are 18+ and agree to ASH&apos;s Community Guidelines, Terms of Service, and Privacy Policy.
+                  </p>
+                )}
               </form>
 
               <div className="text-center pt-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setIsLogin((p) => !p);
+                    setMode((p) => (p === 'login' ? 'register' : 'login'));
                     setError(null);
                     setInfoMsg(null);
                   }}
                   className="text-sm font-semibold text-[#6C63FF] hover:underline cursor-pointer"
                 >
-                  {isLogin ? "Don't have an account? Sign up free" : 'Already have an account? Sign in'}
+                  {mode === 'login'
+                    ? "Don't have an account? Sign up free"
+                    : 'Already have an account? Sign in'}
                 </button>
               </div>
             </>

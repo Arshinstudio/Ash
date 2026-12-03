@@ -59,12 +59,37 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isPrimaryAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'arshhpreet2@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'arshhpreet2@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isNotSuspended(userId) {
+      return !exists(/databases/$(database)/documents/suspensions/$(userId))
+        || get(/databases/$(database)/documents/suspensions/$(userId)).data.active == false;
+    }
+
     function isBlockedEitherWay(u1, u2) {
       return exists(/databases/$(database)/documents/blocks/$(u1 + '_' + u2))
         || exists(/databases/$(database)/documents/blocks/$(u2 + '_' + u1));
     }
 
-    // Validation Blueprint: PublicProfile (Zero PII, 18+ enforced, non-self-verifiable, coarse city/state/country only)
+    // Validation Blueprint: PublicProfile (Zero PII, 18+ enforced, non-self-verifiable)
+    function isValidLifestyleMap(life) {
+      return life is map
+        && life.keys().hasOnly(['smoking', 'drinking', 'diet', 'workout'])
+        && (!('smoking' in life) || (life.smoking is string && life.smoking.size() <= 40))
+        && (!('drinking' in life) || (life.drinking is string && life.drinking.size() <= 40))
+        && (!('diet' in life) || (life.diet is string && life.diet.size() <= 40))
+        && (!('workout' in life) || (life.workout is string && life.workout.size() <= 40));
+    }
+
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll([
         'id', 'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
@@ -73,32 +98,64 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
-        'interests', 'occupation', 'country', 'state', 'city', 'locationName',
-        'isVerified', 'isOnline', 'showMe', 'createdAt', 'lastActive'
+        'interests', 'occupation', 'education', 'languages', 'relationshipIntention',
+        'heightCm', 'lifestyle', 'personalityType',
+        'country', 'state', 'city', 'locationName',
+        'isVerified', 'ageVerificationStatus', 'isSuspended',
+        'membershipTier', 'boostedUntil',
+        'isOnline', 'showMe', 'createdAt', 'lastActive'
       ])
       && data.id is string
       && isValidUid(data.id)
       && data.id == userId
-      && data.id == request.auth.uid
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
       && data.age is number && data.age >= 18 && data.age <= 100
       && data.gender is string && data.gender in ['woman', 'man', 'non-binary', 'other']
       && data.bio is string && data.bio.size() <= 500
-      && data.photoURL is string && data.photoURL.size() <= 500
+      && data.photoURL is string && data.photoURL.size() <= 90000
       && data.photos is list && data.photos.size() <= 6
       && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 500))
       && data.interests is list && data.interests.size() <= 15
       && (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 40))
       && data.occupation is string && data.occupation.size() <= 80
+      && (!('education' in data) || (data.education is string && data.education.size() <= 100))
+      && (!('languages' in data) || (
+        data.languages is list && data.languages.size() <= 12
+        && (data.languages.size() == 0 || (data.languages[0] is string && data.languages[0].size() <= 40))
+      ))
+      && (!('relationshipIntention' in data) || (
+        data.relationshipIntention is string
+        && data.relationshipIntention in ['', 'long-term', 'serious', 'marriage', 'casual', 'friends', 'figuring-out']
+      ))
+      && (!('heightCm' in data) || (data.heightCm is number && (data.heightCm == 0 || (data.heightCm >= 100 && data.heightCm <= 250))))
+      && (!('lifestyle' in data) || isValidLifestyleMap(data.lifestyle))
+      && (!('personalityType' in data) || (data.personalityType is string && data.personalityType.size() <= 40))
       && (!('country' in data) || (data.country is string && data.country.size() >= 1 && data.country.size() <= 80))
       && (!('state' in data) || (data.state is string && data.state.size() >= 1 && data.state.size() <= 80))
       && (!('city' in data) || (data.city is string && data.city.size() >= 1 && data.city.size() <= 80))
       && data.locationName is string && data.locationName.size() <= 160
       && data.isVerified is bool
+      && (!('ageVerificationStatus' in data) || (data.ageVerificationStatus is string && data.ageVerificationStatus in ['self_declared', 'pending', 'verified']))
+      && (!('isSuspended' in data) || data.isSuspended is bool)
+      && (!('membershipTier' in data) || (data.membershipTier is string && data.membershipTier in ['free', 'plus', 'premium']))
+      && (!('boostedUntil' in data) || (data.boostedUntil is string && data.boostedUntil.size() <= 40))
       && data.isOnline is bool
       && data.showMe is bool
       && data.createdAt is timestamp
       && data.lastActive is timestamp;
+    }
+
+    // Validation Blueprint: PhotoAsset
+    function isValidPhotoAsset(data, assetId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'mimeType', 'dataUrl', 'byteSize', 'sha256', 'createdAt'])
+      && data.keys().hasOnly(['id', 'ownerUid', 'mimeType', 'dataUrl', 'byteSize', 'sha256', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == assetId
+      && data.ownerUid is string && isValidUid(data.ownerUid)
+      && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+      && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 360000
+      && data.byteSize is number && data.byteSize >= 10 && data.byteSize <= 265000
+      && data.sha256 is string && data.sha256.size() <= 64
+      && data.createdAt is timestamp;
     }
 
     // Validation Blueprint: UserPreferences
@@ -111,9 +168,10 @@ service cloud.firestore {
       ])
       && prefs.keys().hasOnly([
         'ageMin', 'ageMax', 'maxDistance', 'preferredCountry', 'preferredState', 'preferredCity',
+        'preferredIntention', 'preferredLanguage',
         'genderPreference', 'showMe',
-        'notifMatches', 'notifMessages', 'notifLikes', 'notifEvents',
-        'showOnlineStatus', 'showDistance', 'incognitoMode'
+        'notifMatches', 'notifMessages', 'notifLikes', 'notifEvents', 'notifSecurity', 'notifVerification', 'notifPush',
+        'showOnlineStatus', 'showDistance', 'showReadReceipts', 'incognitoMode'
       ])
       && prefs.ageMin is number && prefs.ageMin >= 18 && prefs.ageMin <= 100
       && prefs.ageMax is number && prefs.ageMax >= prefs.ageMin && prefs.ageMax <= 100
@@ -121,14 +179,20 @@ service cloud.firestore {
       && (!('preferredCountry' in prefs) || (prefs.preferredCountry is string && prefs.preferredCountry.size() <= 80))
       && (!('preferredState' in prefs) || (prefs.preferredState is string && prefs.preferredState.size() <= 80))
       && (!('preferredCity' in prefs) || (prefs.preferredCity is string && prefs.preferredCity.size() <= 80))
+      && (!('preferredIntention' in prefs) || (prefs.preferredIntention is string && prefs.preferredIntention.size() <= 40))
+      && (!('preferredLanguage' in prefs) || (prefs.preferredLanguage is string && prefs.preferredLanguage in ['en', 'hi', 'pa']))
       && prefs.genderPreference is string && prefs.genderPreference in ['women', 'men', 'everyone']
       && prefs.showMe is bool
       && prefs.notifMatches is bool
       && prefs.notifMessages is bool
       && prefs.notifLikes is bool
       && prefs.notifEvents is bool
+      && (!('notifSecurity' in prefs) || prefs.notifSecurity is bool)
+      && (!('notifVerification' in prefs) || prefs.notifVerification is bool)
+      && (!('notifPush' in prefs) || prefs.notifPush is bool)
       && prefs.showOnlineStatus is bool
       && prefs.showDistance is bool
+      && (!('showReadReceipts' in prefs) || prefs.showReadReceipts is bool)
       && prefs.incognitoMode is bool;
     }
 
@@ -140,17 +204,19 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'uid', 'email', 'isPremium', 'premiumPlan', 'swipesUsedToday',
-        'superLikesUsedToday', 'lastSwipeDate', 'badgeIds', 'preferences',
-        'createdAt', 'updatedAt'
+        'uid', 'email', 'dateOfBirth', 'membershipTier', 'isPremium', 'premiumPlan',
+        'preferredLanguage', 'swipesUsedToday', 'superLikesUsedToday', 'lastSwipeDate',
+        'badgeIds', 'preferences', 'createdAt', 'updatedAt'
       ])
       && data.uid is string
       && isValidUid(data.uid)
       && data.uid == userId
-      && data.uid == request.auth.uid
       && data.email is string && data.email.size() <= 160
+      && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 12))
+      && (!('membershipTier' in data) || (data.membershipTier is string && data.membershipTier in ['free', 'plus', 'premium']))
       && data.isPremium is bool
       && data.premiumPlan is string && data.premiumPlan in ['none', 'trial', 'monthly', 'yearly']
+      && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage in ['en', 'hi', 'pa']))
       && data.swipesUsedToday is number && data.swipesUsedToday >= 0 && data.swipesUsedToday <= 10000
       && data.superLikesUsedToday is number && data.superLikesUsedToday >= 0 && data.superLikesUsedToday <= 1000
       && data.lastSwipeDate is string && data.lastSwipeDate.size() <= 20
@@ -258,13 +324,23 @@ service cloud.firestore {
       && (data.senderId == data.uidA || data.senderId == data.uidB)
       && data.content is string && data.content.size() <= 2000
       && data.type is string && data.type in ['text', 'image']
-      && data.imageUrl is string && data.imageUrl.size() <= 500
+      && data.imageUrl is string && data.imageUrl.size() <= 90000
       && data.scheduledFor is string && data.scheduledFor.size() <= 80
       && data.read is bool
       && data.reactions is map
       && data.reactions.size() <= 6
       && data.reactions.keys().hasOnly(['❤️', '😂', '😮', '😢', '👏', '🔥'])
       && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: TypingIndicator
+    function isValidTyping(data, matchId, userId) {
+      return data.keys().hasAll(['uid', 'matchId', 'isTyping', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'matchId', 'isTyping', 'updatedAt'])
+      && data.uid is string && isValidUid(data.uid) && data.uid == userId
+      && data.matchId is string && isValidCompoundId(data.matchId) && data.matchId == matchId
+      && data.isTyping is bool
+      && data.updatedAt is timestamp;
     }
 
     // Validation Blueprint: SocialEvent
@@ -298,15 +374,141 @@ service cloud.firestore {
     // Validation Blueprint: SafetyReport
     function isValidReport(data, reportId) {
       return data.keys().hasAll(['id', 'reporterUid', 'targetUid', 'reason', 'createdAt'])
-      && data.keys().hasOnly(['id', 'reporterUid', 'targetUid', 'reason', 'createdAt'])
+      && data.keys().hasOnly([
+        'id', 'reporterUid', 'targetUid', 'category', 'reason', 'details',
+        'status', 'reviewedBy', 'resolutionNotes', 'createdAt', 'updatedAt'
+      ])
       && data.id is string && isValidId(data.id) && data.id == reportId
-      && data.reporterUid is string && isValidUid(data.reporterUid) && data.reporterUid == request.auth.uid
-      && data.targetUid is string && isValidUid(data.targetUid) && data.targetUid != request.auth.uid
+      && data.reporterUid is string && isValidUid(data.reporterUid)
+      && data.targetUid is string && isValidUid(data.targetUid) && data.targetUid != data.reporterUid
+      && (!('category' in data) || (data.category is string && data.category in ['harassment', 'scams', 'impersonation', 'inappropriate_content', 'suspected_underage', 'other']))
       && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+      && (!('details' in data) || (data.details is string && data.details.size() <= 500))
+      && (!('status' in data) || (data.status is string && data.status in ['open', 'reviewed', 'actioned', 'dismissed']))
+      && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+      && (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 300))
+      && data.createdAt is timestamp
+      && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Validation Blueprint: VerificationRequest
+    function isValidVerificationRequest(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'applicantName', 'declaredAge', 'declaredDob', 'selfieDataUrl',
+        'note', 'status', 'reviewedBy', 'reviewNotes', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'applicantName', 'declaredAge', 'declaredDob', 'selfieDataUrl',
+        'note', 'status', 'reviewedBy', 'reviewNotes', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && isValidUid(data.uid) && data.uid == userId
+      && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 80
+      && data.declaredAge is number && data.declaredAge >= 18 && data.declaredAge <= 100
+      && data.declaredDob is string && data.declaredDob.size() <= 12
+      && data.selfieDataUrl is string && data.selfieDataUrl.size() >= 30 && data.selfieDataUrl.size() <= 360000
+      && data.note is string && data.note.size() <= 300
+      && data.status is string && data.status in ['pending', 'approved', 'rejected']
+      && data.reviewedBy is string && data.reviewedBy.size() <= 128
+      && data.reviewNotes is string && data.reviewNotes.size() <= 300
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Notification
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll(['id', 'recipientUid', 'senderUid', 'type', 'title', 'body', 'read', 'linkTab', 'createdAt'])
+      && data.keys().hasOnly(['id', 'recipientUid', 'senderUid', 'type', 'title', 'body', 'read', 'linkTab', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == notifId
+      && data.recipientUid is string && isValidUid(data.recipientUid)
+      && data.senderUid is string && data.senderUid.size() <= 128
+      && data.type is string && data.type in ['match', 'message', 'verification', 'security', 'system']
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.body is string && data.body.size() <= 400
+      && data.read is bool
+      && data.linkTab is string && data.linkTab.size() <= 40
       && data.createdAt is timestamp;
     }
 
-    // Master Gate helper for match subcollection (requires match to exist and neither user blocked)
+    // Validation Blueprint: AdminDoc
+    function isValidAdmin(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+      && data.uid is string && isValidUid(data.uid) && data.uid == userId
+      && data.email is string && data.email.size() <= 160
+      && data.role is string && data.role in ['super_admin', 'moderator']
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: SuspensionDoc
+    function isValidSuspension(data, userId) {
+      return data.keys().hasAll(['uid', 'active', 'type', 'reason', 'moderatorUid', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'active', 'type', 'reason', 'moderatorUid', 'createdAt', 'updatedAt'])
+      && data.uid is string && isValidUid(data.uid) && data.uid == userId
+      && data.active is bool
+      && data.type is string && data.type in ['suspended', 'banned']
+      && data.reason is string && data.reason.size() <= 300
+      && data.moderatorUid is string && isValidUid(data.moderatorUid)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SubscriptionDoc
+    function isValidSubscription(data, subId) {
+      return data.keys().hasAll(['id', 'uid', 'tier', 'plan', 'status', 'provider', 'paymentRecordId', 'updatedBy', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['id', 'uid', 'tier', 'plan', 'status', 'provider', 'paymentRecordId', 'updatedBy', 'createdAt', 'updatedAt'])
+      && data.id is string && isValidId(data.id) && data.id == subId
+      && data.uid is string && isValidUid(data.uid)
+      && data.tier is string && data.tier in ['free', 'plus', 'premium']
+      && data.plan is string && data.plan in ['none', 'trial', 'monthly', 'yearly']
+      && data.status is string && data.status in ['active', 'cancelled', 'expired']
+      && data.provider is string && data.provider in ['none', 'manual_admin', 'razorpay', 'stripe']
+      && data.paymentRecordId is string && data.paymentRecordId.size() <= 128
+      && data.updatedBy is string && data.updatedBy.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PaymentRecordDoc
+    function isValidPaymentRecord(data, payId) {
+      return data.keys().hasAll(['id', 'uid', 'amountInr', 'currency', 'tier', 'plan', 'provider', 'referenceId', 'status', 'recordedBy', 'createdAt'])
+      && data.keys().hasOnly(['id', 'uid', 'amountInr', 'currency', 'tier', 'plan', 'provider', 'referenceId', 'status', 'recordedBy', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == payId
+      && data.uid is string && isValidUid(data.uid)
+      && data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 1000000
+      && data.currency is string && data.currency == 'INR'
+      && data.tier is string && data.tier in ['free', 'plus', 'premium']
+      && data.plan is string && data.plan in ['none', 'trial', 'monthly', 'yearly']
+      && data.provider is string && data.provider in ['manual_admin', 'razorpay', 'stripe']
+      && data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128
+      && data.status is string && data.status in ['authorized', 'refunded', 'void']
+      && data.recordedBy is string && isValidUid(data.recordedBy)
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: AuditLogDoc
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'action', 'targetUid', 'details', 'createdAt'])
+      && data.keys().hasOnly(['id', 'actorUid', 'action', 'targetUid', 'details', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == logId
+      && data.actorUid is string && isValidUid(data.actorUid)
+      && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+      && data.targetUid is string && data.targetUid.size() <= 128
+      && data.details is string && data.details.size() <= 500
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: ErrorLogDoc
+    function isValidErrorLog(data, logId) {
+      return data.keys().hasAll(['id', 'uid', 'context', 'message', 'createdAt'])
+      && data.keys().hasOnly(['id', 'uid', 'context', 'message', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == logId
+      && data.uid is string && data.uid.size() <= 128
+      && data.context is string && data.context.size() <= 100
+      && data.message is string && data.message.size() <= 500
+      && data.createdAt is timestamp;
+    }
+
+    // Master Gate helper for match subcollections (requires match to exist and neither user blocked)
     function isActiveMatchParticipant(matchId) {
       return exists(/databases/$(database)/documents/matches/$(matchId))
         && (
@@ -323,6 +525,7 @@ service cloud.firestore {
     match /publicProfiles/{userId} {
       allow get: if isVerifiedUser() && isValidUid(userId) && (
         isOwner(userId)
+        || isAdmin()
         || (
           !isBlockedEitherWay(request.auth.uid, userId) && (
             resource == null
@@ -332,39 +535,89 @@ service cloud.firestore {
           )
         )
       );
-      allow list: if isVerifiedUser() && existing().showMe == true && existing().age >= 18;
+      allow list: if isVerifiedUser() && (
+        isPrimaryAdmin()
+        || (existing().showMe == true && existing().age >= 18)
+      );
       allow create: if isVerifiedUser()
         && isValidUid(userId)
         && isOwner(userId)
+        && isNotSuspended(userId)
         && isValidPublicProfile(incoming(), userId)
+        && incoming().id == request.auth.uid
         && incoming().keys().hasAll(['country', 'state', 'city'])
         && incoming().isVerified == false
+        && (!('ageVerificationStatus' in incoming()) || incoming().ageVerificationStatus == 'self_declared')
+        && (!('isSuspended' in incoming()) || incoming().isSuspended == false)
+        && (!('membershipTier' in incoming()) || incoming().membershipTier == 'free')
         && incoming().createdAt == request.time
         && incoming().lastActive == request.time;
       allow update: if isVerifiedUser()
         && isValidUid(userId)
-        && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().id == existing().id
-        && incoming().isVerified == existing().isVerified
         && incoming().createdAt == existing().createdAt
         && incoming().lastActive == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
-          'interests', 'occupation', 'country', 'state', 'city', 'locationName',
-          'isOnline', 'showMe', 'lastActive'
-        ]);
-      allow delete: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
+        && (
+          (
+            isOwner(userId)
+            && isNotSuspended(userId)
+            && incoming().isVerified == existing().isVerified
+            && (!('ageVerificationStatus' in existing()) || incoming().ageVerificationStatus == existing().ageVerificationStatus)
+            && (!('isSuspended' in existing()) || incoming().isSuspended == existing().isSuspended)
+            && (!('membershipTier' in existing()) || incoming().membershipTier == existing().membershipTier)
+            && (!('boostedUntil' in existing()) || incoming().boostedUntil == existing().boostedUntil)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
+              'interests', 'occupation', 'education', 'languages', 'relationshipIntention',
+              'heightCm', 'lifestyle', 'personalityType',
+              'country', 'state', 'city', 'locationName',
+              'isOnline', 'showMe', 'lastActive'
+            ])
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isVerified', 'ageVerificationStatus', 'isSuspended', 'showMe',
+              'membershipTier', 'boostedUntil', 'bio', 'occupation', 'lastActive'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Collection: Photo Assets
+    match /photoAssets/{assetId} {
+      allow get: if isVerifiedUser() && isValidId(assetId) && (
+        resource == null
+        || existing().ownerUid == request.auth.uid
+        || isAdmin()
+        || !isBlockedEitherWay(request.auth.uid, existing().ownerUid)
+      );
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(assetId)
+        && isNotSuspended(request.auth.uid)
+        && isValidPhotoAsset(incoming(), assetId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(assetId)
+        && resource != null
+        && (existing().ownerUid == request.auth.uid || isAdmin());
     }
 
     // Collection: Private User Accounts (Owner-Only PII, Immutable Premium Status)
     match /users/{userId} {
-      allow get: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
+      allow get: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
       allow create: if isVerifiedUser()
         && isValidUid(userId)
         && isOwner(userId)
+        && isNotSuspended(userId)
         && isValidPrivateUser(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && (!('membershipTier' in incoming()) || incoming().membershipTier == 'free')
         && incoming().isPremium == false
         && incoming().premiumPlan == 'none'
         && incoming().swipesUsedToday == 0
@@ -373,21 +626,35 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidUid(userId)
-        && isOwner(userId)
         && isValidPrivateUser(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().email == existing().email
-        && incoming().isPremium == existing().isPremium
-        && incoming().premiumPlan == existing().premiumPlan
+        && (!('dateOfBirth' in existing()) || incoming().dateOfBirth == existing().dateOfBirth)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Update discovery/notification preferences
-          incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'updatedAt'])
-          // Action 2: Update daily swipe counters
-          || incoming().diff(existing()).affectedKeys().hasOnly(['swipesUsedToday', 'superLikesUsedToday', 'lastSwipeDate', 'updatedAt'])
+          (
+            isOwner(userId)
+            && isNotSuspended(userId)
+            && (!('membershipTier' in existing()) || incoming().membershipTier == existing().membershipTier)
+            && incoming().isPremium == existing().isPremium
+            && incoming().premiumPlan == existing().premiumPlan
+            && incoming().badgeIds == existing().badgeIds
+            && (
+              // Action 1: Update discovery/notification/language preferences
+              incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'preferredLanguage', 'updatedAt'])
+              // Action 2: Update daily swipe counters
+              || incoming().diff(existing()).affectedKeys().hasOnly(['swipesUsedToday', 'superLikesUsedToday', 'lastSwipeDate', 'updatedAt'])
+            )
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'membershipTier', 'isPremium', 'premiumPlan', 'badgeIds', 'updatedAt'
+            ])
+          )
         );
-      allow delete: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
+      allow delete: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
 
       // Subcollection: Swipes (Master Gate on parent /users/{userId})
       match /swipes/{targetId} {
@@ -397,12 +664,14 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedUser() && isValidUid(userId) && isValidUid(targetId)
           && isOwner(userId)
+          && isNotSuspended(userId)
           && isValidSwipe(incoming(), userId, targetId)
           && incoming().createdAt == request.time
           && !isBlockedEitherWay(userId, targetId)
           && exists(/databases/$(database)/documents/users/$(userId));
         allow update: if isVerifiedUser() && isValidUid(userId) && isValidUid(targetId)
           && isOwner(userId)
+          && isNotSuspended(userId)
           && isValidSwipe(incoming(), userId, targetId)
           && incoming().ownerId == existing().ownerId
           && incoming().targetId == existing().targetId
@@ -421,6 +690,7 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedUser() && isValidUid(userId) && isValidId(contactId)
           && isOwner(userId)
+          && isNotSuspended(userId)
           && isValidEmergencyContact(incoming(), userId, contactId)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
@@ -461,6 +731,7 @@ service cloud.firestore {
         && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidCompoundId(likeId)
+        && isNotSuspended(request.auth.uid)
         && isValidLike(incoming(), likeId)
         && incoming().fromUid == request.auth.uid
         && incoming().createdAt == request.time
@@ -479,6 +750,7 @@ service cloud.firestore {
         );
       allow update: if isVerifiedUser()
         && isValidCompoundId(likeId)
+        && isNotSuspended(request.auth.uid)
         && isValidLike(incoming(), likeId)
         && existing().status == 'pending'
         && existing().toUid == request.auth.uid
@@ -517,6 +789,7 @@ service cloud.firestore {
         && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidCompoundId(matchId)
+        && isNotSuspended(request.auth.uid)
         && isValidMatch(incoming(), matchId)
         && (incoming().uidA == request.auth.uid || incoming().uidB == request.auth.uid)
         && incoming().lastMessageText == ''
@@ -550,6 +823,7 @@ service cloud.firestore {
         );
       allow update: if isVerifiedUser()
         && isValidCompoundId(matchId)
+        && isNotSuspended(request.auth.uid)
         && isValidMatch(incoming(), matchId)
         && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid)
         && !isBlockedEitherWay(existing().uidA, existing().uidB)
@@ -559,9 +833,7 @@ service cloud.firestore {
         && incoming().matchedAt == existing().matchedAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Update chat theme
           incoming().diff(existing()).affectedKeys().hasOnly(['chatThemeId', 'updatedAt'])
-          // Action 2: Send message metadata update (sender increments only partner's unread count)
           || (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadA', 'unreadB', 'updatedAt'
@@ -573,7 +845,6 @@ service cloud.firestore {
               || (request.auth.uid == existing().uidB && incoming().unreadB == existing().unreadB && incoming().unreadA == existing().unreadA + 1)
             )
           )
-          // Action 3: Participant marks only their own unread count as read
           || (
             request.auth.uid == existing().uidA
             && incoming().diff(existing()).affectedKeys().hasOnly(['unreadA', 'updatedAt'])
@@ -596,6 +867,7 @@ service cloud.firestore {
         allow list: if isVerifiedUser() && isValidCompoundId(matchId)
           && isActiveMatchParticipant(matchId);
         allow create: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isNotSuspended(request.auth.uid)
           && isValidMessage(incoming(), matchId, messageId)
           && isActiveMatchParticipant(matchId)
           && incoming().senderId == request.auth.uid
@@ -605,6 +877,7 @@ service cloud.firestore {
           && incoming().uidA == get(/databases/$(database)/documents/matches/$(matchId)).data.uidA
           && incoming().uidB == get(/databases/$(database)/documents/matches/$(matchId)).data.uidB;
         allow update: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isNotSuspended(request.auth.uid)
           && isValidMessage(incoming(), matchId, messageId)
           && isActiveMatchParticipant(matchId)
           && incoming().id == existing().id
@@ -618,12 +891,27 @@ service cloud.firestore {
           && incoming().scheduledFor == existing().scheduledFor
           && incoming().createdAt == existing().createdAt
           && (
-            // Action 1: Mark message read by recipient
             (existing().senderId != request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
-            // Action 2: Toggle emoji reaction
             || incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
           );
         allow delete: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isActiveMatchParticipant(matchId);
+      }
+
+      // Subcollection: Typing Indicators (Master Gate on /matches/{matchId})
+      match /typing/{userId} {
+        allow get: if isVerifiedUser() && isValidCompoundId(matchId) && isValidUid(userId)
+          && isActiveMatchParticipant(matchId);
+        allow list: if isVerifiedUser() && isValidCompoundId(matchId)
+          && isActiveMatchParticipant(matchId);
+        allow create, update: if isVerifiedUser() && isValidCompoundId(matchId) && isValidUid(userId)
+          && userId == request.auth.uid
+          && isNotSuspended(request.auth.uid)
+          && isActiveMatchParticipant(matchId)
+          && isValidTyping(incoming(), matchId, userId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() && isValidCompoundId(matchId) && isValidUid(userId)
+          && userId == request.auth.uid
           && isActiveMatchParticipant(matchId);
       }
     }
@@ -634,28 +922,200 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && existing().maxAttendees >= 2;
       allow create: if isVerifiedUser()
         && isValidId(eventId)
+        && isNotSuspended(request.auth.uid)
         && isValidEvent(incoming(), eventId)
         && incoming().creatorId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(eventId)
+        && isNotSuspended(request.auth.uid)
         && isValidEvent(incoming(), eventId)
         && incoming().id == existing().id
         && incoming().creatorId == existing().creatorId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['attendeeIds', 'updatedAt']);
-      allow delete: if isVerifiedUser() && isValidId(eventId) && existing().creatorId == request.auth.uid;
+      allow delete: if isVerifiedUser() && isValidId(eventId)
+        && (existing().creatorId == request.auth.uid || isAdmin());
     }
 
-    // Collection: Safety Reports (Write-Only)
+    // Collection: Safety Reports (Admin-Readable, User-Create Only)
     match /reports/{reportId} {
-      allow read, update, delete: if false;
+      allow get: if isAdmin() && isValidId(reportId);
+      allow list: if isPrimaryAdmin();
       allow create: if isVerifiedUser()
         && isValidId(reportId)
+        && isNotSuspended(request.auth.uid)
         && isValidReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && (!('status' in incoming()) || incoming().status == 'open')
+        && (!('reviewedBy' in incoming()) || incoming().reviewedBy == '')
+        && incoming().createdAt == request.time
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().targetUid == existing().targetUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'resolutionNotes', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Collection: Verification Requests (Admin-Reviewed, Non-Self-Approvable)
+    match /verificationRequests/{userId} {
+      allow get: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create: if isVerifiedUser()
+        && isValidUid(userId)
+        && isOwner(userId)
+        && isNotSuspended(userId)
+        && isValidVerificationRequest(incoming(), userId)
+        && incoming().status == 'pending'
+        && incoming().reviewedBy == ''
+        && incoming().reviewNotes == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidUid(userId)
+        && isValidVerificationRequest(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(userId)
+            && isNotSuspended(userId)
+            && existing().status == 'rejected'
+            && incoming().status == 'pending'
+            && incoming().reviewedBy == ''
+            && incoming().reviewNotes == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'applicantName', 'declaredAge', 'declaredDob', 'selfieDataUrl',
+              'note', 'status', 'reviewedBy', 'reviewNotes', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && incoming().status in ['approved', 'rejected']
+            && incoming().reviewedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewNotes', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Collection: Notifications
+    match /notifications/{notificationId} {
+      allow get: if isVerifiedUser() && isValidId(notificationId)
+        && (resource == null || existing().recipientUid == request.auth.uid);
+      allow list: if isVerifiedUser() && existing().recipientUid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && (
+          (incoming().recipientUid == request.auth.uid && incoming().type == 'security')
+          || (
+            incoming().senderUid == request.auth.uid
+            && incoming().type in ['match', 'message']
+            && exists(/databases/$(database)/documents/matches/$(canonicalMatchId(request.auth.uid, incoming().recipientUid)))
+            && !isBlockedEitherWay(request.auth.uid, incoming().recipientUid)
+          )
+          || isAdmin()
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && existing().recipientUid == request.auth.uid
+        && isValidNotification(incoming(), notificationId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerifiedUser() && isValidId(notificationId)
+        && existing().recipientUid == request.auth.uid;
+    }
+
+    // Collection: Administrators (Managed strictly by primary admin)
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create, update: if isPrimaryAdmin()
+        && isValidUid(userId)
+        && isValidAdmin(incoming(), userId)
         && incoming().createdAt == request.time;
+      allow delete: if isPrimaryAdmin() && isValidUid(userId);
+    }
+
+    // Collection: Suspensions & Bans (Admin-Only Enforcement)
+    match /suspensions/{userId} {
+      allow get: if isVerifiedUser() && isValidUid(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create, update: if isAdmin()
+        && isValidUid(userId)
+        && isValidSuspension(incoming(), userId)
+        && incoming().moderatorUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidUid(userId);
+    }
+
+    // Collection: Subscriptions (Read-only for owner, Admin/Payment-only writes)
+    match /subscriptions/{subscriptionId} {
+      allow get: if isVerifiedUser() && isValidId(subscriptionId)
+        && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().uid == request.auth.uid || isPrimaryAdmin());
+      allow create, update: if isAdmin()
+        && isValidId(subscriptionId)
+        && isValidSubscription(incoming(), subscriptionId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(subscriptionId);
+    }
+
+    // Collection: Payment Records (Admin/Payment-only writes)
+    match /paymentRecords/{paymentId} {
+      allow get: if isVerifiedUser() && isValidId(paymentId)
+        && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().uid == request.auth.uid || isPrimaryAdmin());
+      allow create: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming(), paymentId)
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming(), paymentId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // Collection: Audit Logs (Immutable, Admin-Only)
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isPrimaryAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Collection: Technical Error Logs
+    match /errorLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isPrimaryAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidErrorLog(incoming(), logId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
     }
   }
 }
