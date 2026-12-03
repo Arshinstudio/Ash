@@ -1,0 +1,6 @@
+{
+  "name": "Spark — Dating App",
+  "description": "Find meaningful connections with people near you — swipe discovery, real-time chat, curated matches, local events, and safety tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
