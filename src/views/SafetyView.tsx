@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Phone, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
+import {
+  addEmergencyContact,
+  loadEmergencyContacts,
+  removeEmergencyContact,
+} from '../services/firestoreDating';
 import type { EmergencyContact } from '../types/dating';
 
 interface SafetyViewProps {
@@ -9,6 +14,7 @@ interface SafetyViewProps {
 }
 
 export const SafetyView: React.FC<SafetyViewProps> = ({ onBack }) => {
+  const { user } = useAuth();
   const { isDark } = useTheme();
   const [contacts, setContacts] = useState<EmergencyContact[]>([]);
   const [name, setName] = useState('');
@@ -16,28 +22,25 @@ export const SafetyView: React.FC<SafetyViewProps> = ({ onBack }) => {
   const [relation, setRelation] = useState('Friend');
 
   useEffect(() => {
-    apiRequest<{ contacts: EmergencyContact[] }>('/api/safety/contacts')
-      .then((res) => setContacts(res.contacts))
+    if (!user) return;
+    loadEmergencyContacts(user.id)
+      .then(setContacts)
       .catch(() => {});
-  }, []);
+  }, [user]);
 
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim()) return;
-    const res = await apiRequest<{ contacts: EmergencyContact[] }>('/api/safety/contacts', {
-      method: 'POST',
-      body: JSON.stringify({ name, phone, relation }),
-    });
-    setContacts(res.contacts);
+    if (!name.trim() || !phone.trim() || !user) return;
+    const created = await addEmergencyContact(user.id, { name, phone, relation });
+    setContacts((prev) => [...prev, created]);
     setName('');
     setPhone('');
   };
 
   const handleRemove = async (id: string) => {
-    const res = await apiRequest<{ contacts: EmergencyContact[] }>(`/api/safety/contacts/${id}`, {
-      method: 'DELETE',
-    });
-    setContacts(res.contacts);
+    if (!user) return;
+    await removeEmergencyContact(user.id, id);
+    setContacts((prev) => prev.filter((c) => c.id !== id));
   };
 
   return (
@@ -57,7 +60,7 @@ export const SafetyView: React.FC<SafetyViewProps> = ({ onBack }) => {
         <div>
           <h1 className="text-xl font-extrabold">Safety Center</h1>
           <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-            Trusted emergency contacts & dating safety tips
+            Trusted emergency contacts &amp; dating safety tips
           </p>
         </div>
       </div>
@@ -91,13 +94,14 @@ export const SafetyView: React.FC<SafetyViewProps> = ({ onBack }) => {
                 >
                   <div>
                     <p className="text-sm font-bold">
-                      {c.name} <span className="text-xs font-normal text-[#6B7194]">({c.relation})</span>
+                      {c.name}{' '}
+                      <span className="text-xs font-normal text-[#6B7194]">({c.relation})</span>
                     </p>
                     <p className="text-xs text-[#6B7194]">{c.phone}</p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleRemove(c.id)}
+                    onClick={() => void handleRemove(c.id)}
                     className="w-8 h-8 rounded-xl bg-[#FF6B6B]/15 text-[#FF6B6B] flex items-center justify-center cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -111,6 +115,7 @@ export const SafetyView: React.FC<SafetyViewProps> = ({ onBack }) => {
             <input
               type="text"
               required
+              maxLength={80}
               placeholder="Contact name"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -121,6 +126,7 @@ export const SafetyView: React.FC<SafetyViewProps> = ({ onBack }) => {
             <input
               type="tel"
               required
+              maxLength={30}
               placeholder="+91 98XXX XXXXX"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}

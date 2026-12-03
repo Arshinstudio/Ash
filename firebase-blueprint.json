@@ -1,0 +1,557 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "Public Profile",
+      "description": "Discoverable dating profile excluding private PII such as email or contacts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "age": {
+          "type": "number",
+          "description": "Must be at least 18 and at most 100."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["woman", "man", "non-binary", "other"]
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "photos": {
+          "type": "array"
+        },
+        "interests": {
+          "type": "array"
+        },
+        "occupation": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "locationName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "isVerified": {
+          "type": "boolean",
+          "description": "Must start false on create and cannot be changed by user."
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "showMe": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActive": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "age",
+        "gender",
+        "bio",
+        "photoURL",
+        "photos",
+        "interests",
+        "occupation",
+        "locationName",
+        "isVerified",
+        "isOnline",
+        "showMe",
+        "createdAt",
+        "lastActive"
+      ]
+    },
+    "PrivateUser": {
+      "title": "Private User Account",
+      "description": "Owner-only private user account settings, email, preferences, and quota counters.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "isPremium": {
+          "type": "boolean"
+        },
+        "premiumPlan": {
+          "type": "string",
+          "enum": ["none", "trial", "monthly", "yearly"]
+        },
+        "swipesUsedToday": {
+          "type": "number"
+        },
+        "superLikesUsedToday": {
+          "type": "number"
+        },
+        "lastSwipeDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "badgeIds": {
+          "type": "array"
+        },
+        "preferences": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "isPremium",
+        "premiumPlan",
+        "swipesUsedToday",
+        "superLikesUsedToday",
+        "lastSwipeDate",
+        "badgeIds",
+        "preferences",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SwipeRecord": {
+      "title": "Swipe Record",
+      "description": "Owner-only record of a user swipe action on another profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["like", "pass", "superlike"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "targetId", "action", "createdAt"]
+    },
+    "BlockRecord": {
+      "title": "Block Record",
+      "description": "Owner-only record of a blocked profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "targetId", "createdAt"]
+    },
+    "EmergencyContactRecord": {
+      "title": "Emergency Contact",
+      "description": "Owner-only trusted safety contact.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 30
+        },
+        "relation": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "phone", "relation", "createdAt"]
+    },
+    "LikeInteraction": {
+      "title": "Like Interaction",
+      "description": "Like or Super Like sent from one user to another.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["like", "superlike"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "matched", "passed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "fromUid", "toUid", "type", "status", "createdAt", "updatedAt"]
+    },
+    "MatchConversationDoc": {
+      "title": "Match Conversation",
+      "description": "Mutual match between two real users.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uidA": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uidB": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatThemeId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "unreadA": {
+          "type": "number"
+        },
+        "unreadB": {
+          "type": "number"
+        },
+        "matchedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uidA",
+        "uidB",
+        "chatThemeId",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageAt",
+        "unreadA",
+        "unreadB",
+        "matchedAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "Chat Message",
+      "description": "Message sent inside a match conversation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uidA": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uidB": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "image"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "scheduledFor": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "reactions": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "matchId",
+        "uidA",
+        "uidB",
+        "senderId",
+        "content",
+        "type",
+        "imageUrl",
+        "scheduledFor",
+        "read",
+        "reactions",
+        "createdAt"
+      ]
+    },
+    "SocialEventDoc": {
+      "title": "Social Event",
+      "description": "Local meetup event hosted by an authenticated member.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "category": {
+          "type": "string",
+          "enum": ["networking", "singles_mixer", "social_party", "speed_dating", "activity"]
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "maxAttendees": {
+          "type": "number"
+        },
+        "attendeeIds": {
+          "type": "array"
+        },
+        "hostName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "creatorId",
+        "title",
+        "description",
+        "category",
+        "location",
+        "startTime",
+        "maxAttendees",
+        "attendeeIds",
+        "hostName",
+        "imageUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SafetyReportDoc": {
+      "title": "Safety Report",
+      "description": "Write-only safety report submitted by a member.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "reporterUid", "targetUid", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public discoverable profiles without private PII."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "Owner-only private user account settings and preferences."
+    },
+    "/users/{userId}/swipes/{targetId}": {
+      "schema": { "$ref": "#/entities/SwipeRecord" },
+      "description": "Owner-only swipe history."
+    },
+    "/users/{userId}/blocks/{targetId}": {
+      "schema": { "$ref": "#/entities/BlockRecord" },
+      "description": "Owner-only blocked user IDs."
+    },
+    "/users/{userId}/emergencyContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/EmergencyContactRecord" },
+      "description": "Owner-only trusted emergency contacts."
+    },
+    "/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/LikeInteraction" },
+      "description": "Likes and super likes sent between real accounts."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchConversationDoc" },
+      "description": "Mutual matches between two participants."
+    },
+    "/matches/{matchId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Messages inside a mutual match."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/SocialEventDoc" },
+      "description": "Persistent community meetup events."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReportDoc" },
+      "description": "Write-only user safety reports."
+    }
+  }
+}

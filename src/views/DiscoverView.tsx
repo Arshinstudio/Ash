@@ -17,8 +17,12 @@ import { MatchModal } from '../components/MatchModal';
 import type { LoginPromptReason } from '../components/LoginModal';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
-import type { MatchConversation, SwipeResponse, UserProfile } from '../types/dating';
+import {
+  getDiscoverableProfiles,
+  recordSwipe,
+  undoLastSwipe,
+} from '../services/firestoreDating';
+import type { MatchConversation, SwipeAction, UserProfile } from '../types/dating';
 
 const GUEST_FREE_VIEWS = 10;
 
@@ -54,7 +58,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [cards, setCards] = useState<UserProfile[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [lastSwiped, setLastSwiped] = useState<{ profile: UserProfile; index: number } | null>(null);
+  const [lastSwiped, setLastSwiped] = useState<{
+    profile: UserProfile;
+    index: number;
+    action: SwipeAction;
+  } | null>(null);
   const [matchedModal, setMatchedModal] = useState<MatchConversation | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -64,21 +72,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   };
 
   const loadCards = useCallback(async () => {
+    if (!user) {
+      setCards([]);
+      setCurrentIndex(0);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const res = await apiRequest<{ users: UserProfile[] }>('/api/discovery');
-      setCards(res.users);
+      const profiles = await getDiscoverableProfiles(user);
+      setCards(profiles);
       setCurrentIndex(0);
     } catch {
       setCards([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    loadCards();
-  }, [loadCards, user?.id]);
+    void loadCards();
+  }, [loadCards]);
 
   const swipesRemaining = user?.isPremium
     ? 'Unlimited'
@@ -87,8 +101,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     ? Math.max(0, (user.isPremium ? 5 : 1) - user.superLikesUsedToday)
     : 0;
 
-  const handleSwipe = async (profile: UserProfile, action: 'like' | 'pass' | 'superlike') => {
-    if (isGuest) {
+  const handleSwipe = async (profile: UserProfile, action: SwipeAction) => {
+    if (isGuest || !user) {
       if (guestViewCount >= GUEST_FREE_VIEWS) {
         onPromptLogin('limit');
         return;
@@ -99,7 +113,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       }
       const nextViews = guestViewCount + 1;
       setGuestViewCount(nextViews);
-      setLastSwiped({ profile, index: currentIndex });
+      setLastSwiped({ profile, index: currentIndex, action });
       setCurrentIndex((prev) => prev + 1);
       if (nextViews >= GUEST_FREE_VIEWS) {
         onPromptLogin('limit');
@@ -110,13 +124,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     }
 
     try {
-      setLastSwiped({ profile, index: currentIndex });
+      setLastSwiped({ profile, index: currentIndex, action });
       setCurrentIndex((prev) => prev + 1);
 
-      const res = await apiRequest<SwipeResponse>('/api/swipe', {
-        method: 'POST',
-        body: JSON.stringify({ targetId: profile.id, action }),
-      });
+      const res = await recordSwipe(user, profile, action);
 
       setUser((prev) =>
         prev
@@ -147,16 +158,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       showToast('No recent swipe to undo');
       return;
     }
-    if (isGuest) {
+    if (isGuest || !user) {
       setCurrentIndex(lastSwiped.index);
       setLastSwiped(null);
       return;
     }
     try {
-      const res = await apiRequest<{ swipesUsedToday: number; superLikesUsedToday: number }>(
-        '/api/swipe/undo',
-        { method: 'POST' }
-      );
+      const res = await undoLastSwipe(user, lastSwiped.profile.id, lastSwiped.action);
       setUser((prev) =>
         prev
           ? {
@@ -349,31 +357,46 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             >
               <Sparkles className="w-10 h-10" />
             </div>
-            <h3 className="text-xl font-extrabold mb-2">You&apos;ve Seen Everyone Nearby</h3>
+            <h3 className="text-xl font-extrabold mb-2">
+              {isGuest ? 'Meet Real Singles in Punjab' : "You've Seen Everyone Nearby"}
+            </h3>
             <p className={`text-sm mb-6 max-w-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-              Refresh the stack or widen your distance and age filters to discover more matches.
+              {isGuest
+                ? 'Sign in or create an 18+ account to discover real members across Punjab and start matching.'
+                : 'Refresh the stack or widen your distance and age filters to discover more matches.'}
             </p>
             <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={loadCards}
-                className="px-5 py-2.5 rounded-xl font-bold text-white text-sm shadow cursor-pointer"
-                style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
-              >
-                Refresh Profiles
-              </button>
-              {!isGuest && (
+              {isGuest ? (
                 <button
                   type="button"
-                  onClick={onOpenPreferences}
-                  className={`px-5 py-2.5 rounded-xl font-bold text-sm border cursor-pointer ${
-                    isDark
-                      ? 'border-[#3A3A5C] text-[#F0F0FF] hover:bg-[#232342]'
-                      : 'border-[#E8EAF6] text-[#6C63FF] hover:bg-[#F5F6FF]'
-                  }`}
+                  onClick={() => onPromptLogin('banner')}
+                  className="px-6 py-2.5 rounded-xl font-bold text-white text-sm shadow cursor-pointer"
+                  style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
                 >
-                  Adjust Filters
+                  Sign In / Join Free
                 </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void loadCards()}
+                    className="px-5 py-2.5 rounded-xl font-bold text-white text-sm shadow cursor-pointer"
+                    style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
+                  >
+                    Refresh Profiles
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenPreferences}
+                    className={`px-5 py-2.5 rounded-xl font-bold text-sm border cursor-pointer ${
+                      isDark
+                        ? 'border-[#3A3A5C] text-[#F0F0FF] hover:bg-[#232342]'
+                        : 'border-[#E8EAF6] text-[#6C63FF] hover:bg-[#F5F6FF]'
+                    }`}
+                  >
+                    Adjust Filters
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -432,10 +455,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       {/* Match Modal */}
       <MatchModal
         match={matchedModal}
-        currentUserPhoto={
-          user?.photoURL ||
-          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400'
-        }
+        currentUserPhoto={user?.photoURL || ''}
         onSendMessage={(m) => {
           setMatchedModal(null);
           onNewMatchChat(m);

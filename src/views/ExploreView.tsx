@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Compass, Heart, MapPin, SlidersHorizontal, Trophy } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
+import { getDiscoverableProfiles, getTopPicks } from '../services/firestoreDating';
 import type { UserProfile } from '../types/dating';
 
 interface ExploreViewProps {
@@ -17,6 +18,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onViewProfile,
   onQuickLike,
 }) => {
+  const { user } = useAuth();
   const { isDark } = useTheme();
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,23 +32,29 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   useEffect(() => {
     let active = true;
     const load = async () => {
+      if (!user) {
+        if (active) {
+          setProfiles([]);
+          setLoading(false);
+        }
+        return;
+      }
       setLoading(true);
       try {
-        const endpoint =
+        const list =
           mode === 'topPicks'
-            ? '/api/discovery/top-picks'
-            : `/api/discovery?sortBy=${sortBy}&gender=${gender}&city=${encodeURIComponent(city)}`;
-        const res = await apiRequest<{ users: UserProfile[] }>(endpoint);
-        if (active) setProfiles(res.users);
+            ? await getTopPicks(user)
+            : await getDiscoverableProfiles(user, { sortBy, gender, city });
+        if (active) setProfiles(list);
       } finally {
         if (active) setLoading(false);
       }
     };
-    load();
+    void load();
     return () => {
       active = false;
     };
-  }, [mode, sortBy, gender, city]);
+  }, [user, mode, sortBy, gender, city]);
 
   return (
     <div className="flex flex-col h-full w-full max-w-3xl mx-auto px-4 pt-4 pb-6">
@@ -76,7 +84,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             </div>
             <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               {mode === 'topPicks'
-                ? 'Verified standout profiles curated across Punjab'
+                ? 'Standout profiles curated across Punjab'
                 : 'Browse profiles by city, activity, and distance'}
             </p>
           </div>
@@ -150,6 +158,20 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 }`}
               />
             ))}
+          </div>
+        ) : profiles.length === 0 ? (
+          <div
+            className={`rounded-3xl p-10 text-center border ${
+              isDark
+                ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#F0F0FF]'
+                : 'bg-white border-[#E8EAF6] text-[#1A1A2E]'
+            }`}
+          >
+            <Compass className="w-10 h-10 mx-auto mb-3 text-[#4ECDC4]" />
+            <h3 className="text-base font-bold mb-1">No profiles match these filters yet</h3>
+            <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
+              Check back soon or try selecting All Punjab.
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">

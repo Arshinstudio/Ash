@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
+import { updateUserPreferences } from '../services/firestoreDating';
 import type { GenderPreference, UserPreferences } from '../types/dating';
 
 interface PreferencesViewProps {
@@ -26,13 +26,12 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
   const [savedToast, setSavedToast] = useState(false);
 
   const handleSave = async () => {
+    if (!user) return;
     setSaving(true);
     try {
-      const res = await apiRequest<{ preferences: UserPreferences }>('/api/preferences', {
-        method: 'PUT',
-        body: JSON.stringify(prefs),
-      });
-      setUser((prev) => (prev ? { ...prev, preferences: res.preferences } : prev));
+      const normalized = await updateUserPreferences(user, prefs);
+      setPrefs(normalized);
+      setUser((prev) => (prev ? { ...prev, preferences: normalized } : prev));
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2200);
     } finally {
@@ -56,7 +55,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <h1 className="text-xl font-extrabold">Discovery & App Preferences</h1>
+            <h1 className="text-xl font-extrabold">Discovery &amp; App Preferences</h1>
             <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               Customize who you see and how the app looks
             </p>
@@ -162,7 +161,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
                 onChange={(e) =>
                   setPrefs((p) => ({
                     ...p,
-                    ageRange: { ...p.ageRange, min: Number(e.target.value) },
+                    ageRange: { ...p.ageRange, min: Math.max(18, Number(e.target.value)) },
                   }))
                 }
                 className={`w-full px-3 py-2 rounded-xl border text-sm ${
@@ -180,7 +179,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
                 onChange={(e) =>
                   setPrefs((p) => ({
                     ...p,
-                    ageRange: { ...p.ageRange, max: Number(e.target.value) },
+                    ageRange: { ...p.ageRange, max: Math.min(100, Number(e.target.value)) },
                   }))
                 }
                 className={`w-full px-3 py-2 rounded-xl border text-sm ${
@@ -200,7 +199,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
           }`}
         >
           <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#4ECDC4]">
-            Privacy & Notifications
+            Privacy &amp; Notifications
           </h2>
           {(
             [
@@ -257,7 +256,7 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
 
         <button
           type="button"
-          onClick={handleSave}
+          onClick={() => void handleSave()}
           disabled={saving}
           className="w-full py-3.5 rounded-2xl text-white font-bold shadow-lg cursor-pointer"
           style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}

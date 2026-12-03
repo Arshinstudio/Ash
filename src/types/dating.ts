@@ -15,7 +15,6 @@ export interface UserProfile {
   occupation?: string;
   locationName?: string;
   isVerified: boolean;
-  isDemo?: boolean;
   isOnline?: boolean;
   createdAt: string;
   lastActive: string;
@@ -84,7 +83,6 @@ export interface MatchConversation {
   unreadCount: number;
   matchedAt: string;
   chatThemeId?: string;
-  isDemo?: boolean;
 }
 
 export interface ReceivedLike {

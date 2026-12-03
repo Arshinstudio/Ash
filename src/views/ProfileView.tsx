@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -9,14 +9,12 @@ import {
   Plus,
   Settings,
   Shield,
-  ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
-import type { AuthUser } from '../types/dating';
+import { updateProfileDetails } from '../services/firestoreDating';
 
 interface ProfileViewProps {
   onOpenPreferences: () => void;
@@ -44,6 +42,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newInterest, setNewInterest] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    setName(user.name);
+    setAge(String(user.age));
+    setOccupation(user.occupation || '');
+    setLocationName(user.locationName || '');
+    setBio(user.bio || '');
+    setPhotoURL(user.photoURL || '');
+    setInterests(user.interests || []);
+  }, [user]);
 
   if (!user) return null;
 
@@ -51,46 +61,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     e.preventDefault();
     setSaving(true);
     setStatusMsg(null);
+    setErrorMsg(null);
     try {
-      const res = await apiRequest<{ user: AuthUser }>('/api/profile', {
-        method: 'PUT',
-        body: JSON.stringify({
-          name,
-          age: Number(age),
-          occupation,
-          locationName,
-          bio,
-          photoURL,
-          interests,
-        }),
+      const updated = await updateProfileDetails(user, {
+        name,
+        age: Number(age),
+        occupation,
+        locationName,
+        bio,
+        photoURL,
+        interests,
       });
-      setUser(res.user);
+      setUser(updated);
       setStatusMsg('Profile updated!');
       setTimeout(() => setStatusMsg(null), 2500);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Save failed');
+      setErrorMsg(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleVerifySelf = async () => {
-    try {
-      const res = await apiRequest<{ user: AuthUser }>('/api/profile', {
-        method: 'PUT',
-        body: JSON.stringify({ isVerified: true }),
-      });
-      setUser(res.user);
-      setStatusMsg('Identity verified!');
-      setTimeout(() => setStatusMsg(null), 2500);
-    } catch {
-      // ignore
-    }
-  };
-
   const addInterest = () => {
-    const clean = newInterest.trim().toLowerCase();
-    if (!clean || interests.includes(clean)) return;
+    const clean = newInterest.trim().toLowerCase().slice(0, 40);
+    if (!clean || interests.includes(clean) || interests.length >= 15) return;
     setInterests((prev) => [...prev, clean]);
     setNewInterest('');
   };
@@ -124,7 +118,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
           </div>
           <p className="text-sm text-white/85 truncate">
-            {user.occupation || 'ASH Member'} • {user.locationName || 'Nearby'}
+            {user.occupation || 'ASH Member'} • {user.locationName || 'Punjab, India'}
           </p>
           {user.isPremium && (
             <span className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full bg-[#FFD700] text-[#1A1A2E] text-[11px] font-extrabold">
@@ -201,16 +195,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <Award className="w-4 h-4 text-[#FFD700]" />
               <h2 className="text-sm font-extrabold uppercase tracking-wider">Badge Showcase</h2>
             </div>
-            {!user.isVerified && (
-              <button
-                type="button"
-                onClick={handleVerifySelf}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#4ECDC4] hover:underline cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                Verify Profile Now
-              </button>
-            )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {user.badges.map((b) => (
@@ -249,9 +233,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-extrabold">Edit Profile</h2>
-          {statusMsg && (
-            <span className="text-xs font-bold text-[#10B981]">{statusMsg}</span>
-          )}
+          {statusMsg && <span className="text-xs font-bold text-[#10B981]">{statusMsg}</span>}
+          {errorMsg && <span className="text-xs font-bold text-[#FF6B6B]">{errorMsg}</span>}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -260,6 +243,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <input
               type="text"
               required
+              maxLength={80}
               value={name}
               onChange={(e) => setName(e.target.value)}
               className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
@@ -288,6 +272,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <label className="block text-xs font-bold mb-1 text-[#6B7194]">Occupation</label>
             <input
               type="text"
+              maxLength={80}
               value={occupation}
               onChange={(e) => setOccupation(e.target.value)}
               className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
@@ -299,6 +284,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <label className="block text-xs font-bold mb-1 text-[#6B7194]">City (Punjab, India)</label>
             <input
               type="text"
+              maxLength={100}
               list="punjab-cities"
               placeholder="e.g. Chandigarh, Punjab"
               value={locationName}
@@ -323,6 +309,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <label className="block text-xs font-bold mb-1 text-[#6B7194]">Primary Photo URL</label>
           <input
             type="url"
+            maxLength={500}
             value={photoURL}
             onChange={(e) => setPhotoURL(e.target.value)}
             className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
@@ -370,6 +357,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="flex gap-2">
             <input
               type="text"
+              maxLength={40}
               placeholder="Add an interest (e.g. tennis)"
               value={newInterest}
               onChange={(e) => setNewInterest(e.target.value)}
@@ -407,7 +395,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Sign Out */}
       <button
         type="button"
-        onClick={logout}
+        onClick={() => void logout()}
         className="w-full mt-4 py-3.5 rounded-2xl border border-[#FF6B6B]/30 bg-[#FF6B6B]/10 text-[#FF6B6B] font-bold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#FF6B6B]/15 transition"
       >
         <LogOut className="w-4 h-4" />

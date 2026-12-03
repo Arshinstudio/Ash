@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Check, Crown, Heart, Palette, Sparkles, Star, Zap } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
-import type { AuthUser } from '../types/dating';
+import { setPremiumPlan } from '../services/firestoreDating';
 
 interface PremiumViewProps {
   onBack: () => void;
@@ -15,23 +14,22 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
   const [processing, setProcessing] = useState(false);
 
   const activateTrial = async () => {
+    if (!user) return;
     setProcessing(true);
     try {
-      const res = await apiRequest<{ user: AuthUser }>('/api/premium/trial', { method: 'POST' });
-      setUser(res.user);
+      const updated = await setPremiumPlan(user, 'trial');
+      setUser(updated);
     } finally {
       setProcessing(false);
     }
   };
 
   const upgradePlan = async (plan: 'monthly' | 'yearly') => {
+    if (!user) return;
     setProcessing(true);
     try {
-      const res = await apiRequest<{ user: AuthUser }>('/api/premium/upgrade', {
-        method: 'POST',
-        body: JSON.stringify({ plan }),
-      });
-      setUser(res.user);
+      const updated = await setPremiumPlan(user, plan);
+      setUser(updated);
     } finally {
       setProcessing(false);
     }
@@ -54,7 +52,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
         <div>
           <h1 className="text-xl font-extrabold">ASH Premium</h1>
           <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-            Supercharge your matches & stand out
+            Supercharge your matches &amp; stand out
           </p>
         </div>
       </div>
@@ -116,7 +114,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
           <button
             type="button"
             disabled={processing}
-            onClick={activateTrial}
+            onClick={() => void activateTrial()}
             className="w-full py-4 rounded-2xl text-white font-extrabold shadow-lg cursor-pointer transition hover:opacity-95"
             style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
           >
@@ -127,7 +125,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
             <button
               type="button"
               disabled={processing}
-              onClick={() => upgradePlan('monthly')}
+              onClick={() => void upgradePlan('monthly')}
               className={`p-4 rounded-2xl border text-left cursor-pointer transition ${
                 isDark
                   ? 'bg-[#1A1A2E] border-[#3A3A5C] hover:border-[#6C63FF]'
@@ -135,13 +133,15 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
               }`}
             >
               <p className="text-xs font-bold text-[#6B7194]">Monthly</p>
-              <p className="text-xl font-black mt-0.5">₹100<span className="text-xs font-medium">/mo</span></p>
+              <p className="text-xl font-black mt-0.5">
+                ₹100<span className="text-xs font-medium">/mo</span>
+              </p>
             </button>
 
             <button
               type="button"
               disabled={processing}
-              onClick={() => upgradePlan('yearly')}
+              onClick={() => void upgradePlan('yearly')}
               className={`p-4 rounded-2xl border-2 border-[#F59E0B] text-left cursor-pointer relative ${
                 isDark ? 'bg-[#1A1A2E]' : 'bg-white'
               }`}
@@ -150,7 +150,9 @@ export const PremiumView: React.FC<PremiumViewProps> = ({ onBack }) => {
                 SAVE 17%
               </span>
               <p className="text-xs font-bold text-[#F59E0B]">Annual</p>
-              <p className="text-xl font-black mt-0.5">₹999<span className="text-xs font-medium">/yr</span></p>
+              <p className="text-xl font-black mt-0.5">
+                ₹999<span className="text-xs font-medium">/yr</span>
+              </p>
             </button>
           </div>
         </div>

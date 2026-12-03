@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Flame, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Eye, EyeOff, Flame, MailCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { Gender } from '../types/dating';
@@ -36,8 +36,8 @@ const PROMPT_COPY: Record<LoginPromptReason, { title: string; subtitle: string }
     subtitle: 'Sign in to message your matches, see who liked you, and customize chat themes.',
   },
   banner: {
-    title: 'Ready to Match?',
-    subtitle: 'Join thousands of singles nearby and start meaningful conversations today.',
+    title: 'Welcome to ASH',
+    subtitle: 'Join verified singles across Punjab and start real conversations today.',
   },
 };
 
@@ -48,17 +48,37 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { login, loginDemo, register } = useAuth();
+  const {
+    firebaseUser,
+    needsVerification,
+    needsOnboarding,
+    loginWithEmail,
+    loginWithGoogle,
+    registerWithEmail,
+    completeOnboarding,
+    resendVerificationEmail,
+    checkEmailVerified,
+    logout,
+  } = useAuth();
   const { isDark } = useTheme();
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [age, setAge] = useState('26');
+  const [age, setAge] = useState('25');
   const [gender, setGender] = useState<Gender>('woman');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (needsOnboarding && firebaseUser) {
+      setName(firebaseUser.displayName || '');
+      setError(null);
+      setInfoMsg(null);
+    }
+  }, [needsOnboarding, firebaseUser]);
 
   if (!open) return null;
 
@@ -67,21 +87,41 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMsg(null);
+
+    if (!isLogin) {
+      const ageNum = Number(age);
+      if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+        setError('You must be at least 18 years old to create an ASH account.');
+        return;
+      }
+      if (!name.trim()) {
+        setError('Please enter your full name.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       if (isLogin) {
-        await login(email, password);
+        await loginWithEmail(email, password);
+        onSuccess?.();
+        onClose();
       } else {
-        await register({
+        const res = await registerWithEmail({
           email,
           password,
           name,
           age: Number(age),
           gender,
         });
+        if (res === 'signed_in') {
+          onSuccess?.();
+          onClose();
+        } else {
+          setInfoMsg('Verification email sent! Please check your inbox and verify your email.');
+        }
       }
-      onSuccess?.();
-      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
@@ -89,18 +129,88 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
-  const handleDemoLogin = async () => {
+  const handleGoogleSignIn = async () => {
     setError(null);
+    setInfoMsg(null);
     setSubmitting(true);
     try {
-      await loginDemo();
-      onSuccess?.();
-      onClose();
+      const outcome = await loginWithGoogle();
+      if (outcome === 'signed_in') {
+        onSuccess?.();
+        onClose();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to sign in');
+      setError(err instanceof Error ? err.message : 'Google sign-in failed');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleOnboardingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const ageNum = Number(age);
+    if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+      setError('You must be at least 18 years old to join ASH.');
+      return;
+    }
+    if (!name.trim()) {
+      setError('Please enter your display name.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await completeOnboarding({
+        name: name.trim(),
+        age: ageNum,
+        gender,
+      });
+      onSuccess?.();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not complete profile');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyCheck = async () => {
+    setError(null);
+    setInfoMsg(null);
+    setSubmitting(true);
+    try {
+      const res = await checkEmailVerified();
+      if (res === 'verified_signed_in') {
+        onSuccess?.();
+        onClose();
+      } else if (res === 'still_unverified') {
+        setError('Your email is not verified yet. Please click the verification link sent to your inbox.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify status');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setError(null);
+    setInfoMsg(null);
+    setSubmitting(true);
+    try {
+      await resendVerificationEmail();
+      setInfoMsg('Verification email resent! Please check your inbox or spam folder.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend verification email');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSwitchAccount = async () => {
+    setError(null);
+    setInfoMsg(null);
+    await logout();
   };
 
   return (
@@ -127,145 +237,294 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               <Flame className="w-5 h-5 text-white" />
             </div>
             <span className="text-xs font-bold uppercase tracking-wider text-white/90">
-              {reason === 'limit' ? `${guestViewCount} profiles viewed` : 'ASH Dating'}
+              {reason === 'limit' ? `${guestViewCount} profiles viewed` : 'ASH Dating • 18+ Only'}
             </span>
           </div>
-          <h2 className="text-2xl font-extrabold tracking-tight">{copy.title}</h2>
-          <p className="text-sm text-white/85 mt-1 leading-relaxed">{copy.subtitle}</p>
+          <h2 className="text-2xl font-extrabold tracking-tight">
+            {needsVerification
+              ? 'Verify Your Email'
+              : needsOnboarding
+                ? 'Complete Your Profile'
+                : copy.title}
+          </h2>
+          <p className="text-sm text-white/85 mt-1 leading-relaxed">
+            {needsVerification
+              ? `We sent a verification link to ${firebaseUser?.email || 'your email'}.`
+              : needsOnboarding
+                ? 'Confirm your name, age (18+ required), and gender to finish creating your ASH account.'
+                : copy.subtitle}
+          </p>
         </div>
 
         <div className="p-6 space-y-4">
-          {/* Quick Demo Sign In */}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleDemoLogin}
-            className="w-full py-3.5 px-4 rounded-2xl font-bold text-white shadow-lg flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer disabled:opacity-60"
-            style={{ background: 'linear-gradient(135deg, #FF6B9D 0%, #F43F5E 100%)' }}
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Continue Instantly as Demo User (Arshpreet)</span>
-          </button>
-
-          <div className="flex items-center gap-3">
-            <div className={`flex-1 h-px ${isDark ? 'bg-[#3A3A5C]' : 'bg-[#E8EAF6]'}`} />
-            <span className={`text-xs font-semibold uppercase ${isDark ? 'text-[#9B9BC0]' : 'text-[#9CA3C0]'}`}>
-              or {isLogin ? 'sign in with email' : 'create account'}
-            </span>
-            <div className={`flex-1 h-px ${isDark ? 'bg-[#3A3A5C]' : 'bg-[#E8EAF6]'}`} />
-          </div>
-
           {error && (
             <div className="p-3 rounded-xl bg-[#FF6B6B]/15 border border-[#FF6B6B]/40 text-[#FF6B6B] text-sm font-medium">
               {error}
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {!isLogin && (
-              <>
+          {infoMsg && (
+            <div className="p-3 rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-sm font-medium">
+              {infoMsg}
+            </div>
+          )}
+
+          {needsVerification ? (
+            <div className="space-y-3">
+              <div
+                className={`p-4 rounded-2xl border flex items-start gap-3 ${
+                  isDark ? 'bg-[#232342] border-[#3A3A5C]' : 'bg-[#F5F6FF] border-[#E8EAF6]'
+                }`}
+              >
+                <MailCheck className="w-5 h-5 text-[#4ECDC4] shrink-0 mt-0.5" />
+                <p className={`text-xs leading-relaxed ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
+                  Open the verification email sent to <strong>{firebaseUser?.email}</strong>, click the link, and then tap &ldquo;I&apos;ve Verified&rdquo; below.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleVerifyCheck}
+                className="w-full py-3.5 rounded-xl font-bold text-white shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{submitting ? 'Checking...' : "I've Verified — Continue"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleResend}
+                className={`w-full py-3 rounded-xl text-sm font-semibold border cursor-pointer ${
+                  isDark ? 'border-[#3A3A5C] text-[#F0F0FF]' : 'border-[#E8EAF6] text-[#1A1A2E]'
+                }`}
+              >
+                Resend Verification Email
+              </button>
+              <button
+                type="button"
+                onClick={handleSwitchAccount}
+                className="w-full text-xs font-semibold text-[#6C63FF] hover:underline cursor-pointer pt-1"
+              >
+                Sign out or use a different account
+              </button>
+            </div>
+          ) : needsOnboarding ? (
+            <form onSubmit={handleOnboardingSubmit} className="space-y-3">
+              <input
+                type="text"
+                required
+                maxLength={80}
+                placeholder="Full Name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                  isDark
+                    ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
+                    : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                }`}
+              />
+              <div className="grid grid-cols-2 gap-3">
                 <input
-                  type="text"
+                  type="number"
+                  min={18}
+                  max={100}
                   required
-                  placeholder="Full Name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Age (18+)"
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                    isDark
+                      ? 'bg-[#232342] border-[#3A3A5C] text-white'
+                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                  }`}
+                />
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value as Gender)}
+                  className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                    isDark
+                      ? 'bg-[#232342] border-[#3A3A5C] text-white'
+                      : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                  }`}
+                >
+                  <option value="woman">Woman</option>
+                  <option value="man">Man</option>
+                  <option value="non-binary">Non-binary</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-3.5 rounded-xl font-bold text-white shadow-md cursor-pointer disabled:opacity-60"
+                style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
+              >
+                {submitting ? 'Saving Profile...' : 'Complete Registration'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSwitchAccount}
+                className="w-full text-xs font-semibold text-[#6C63FF] hover:underline cursor-pointer pt-1"
+              >
+                Cancel &amp; Sign Out
+              </button>
+            </form>
+          ) : (
+            <>
+              {/* Google Sign-In */}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleGoogleSignIn}
+                className={`w-full py-3.5 px-4 rounded-2xl font-bold border shadow-sm flex items-center justify-center gap-2.5 transition active:scale-[0.99] cursor-pointer disabled:opacity-60 ${
+                  isDark
+                    ? 'bg-[#232342] border-[#3A3A5C] text-white hover:bg-[#2D2D52]'
+                    : 'bg-white border-[#E8EAF6] text-[#1A1A2E] hover:bg-[#F5F6FF]'
+                }`}
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 5c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.77 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84C6.71 7.31 9.14 5 12 5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09A6.97 6.97 0 0 1 5.49 12c0-.73.13-1.43.35-2.09V7.07H2.18A11 11 0 0 0 1 12c0 1.77.43 3.45 1.18 4.93l3.66-2.84z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.99.66-2.26 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+
+              <div className="flex items-center gap-3">
+                <div className={`flex-1 h-px ${isDark ? 'bg-[#3A3A5C]' : 'bg-[#E8EAF6]'}`} />
+                <span
+                  className={`text-xs font-semibold uppercase ${isDark ? 'text-[#9B9BC0]' : 'text-[#9CA3C0]'}`}
+                >
+                  or {isLogin ? 'sign in with email' : 'create account'}
+                </span>
+                <div className={`flex-1 h-px ${isDark ? 'bg-[#3A3A5C]' : 'bg-[#E8EAF6]'}`} />
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-3">
+                {!isLogin && (
+                  <>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      placeholder="Full Name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                        isDark
+                          ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
+                          : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                      }`}
+                    />
+                    <div className="grid grid-cols-2 gap-3">
+                      <input
+                        type="number"
+                        min={18}
+                        max={100}
+                        required
+                        placeholder="Age (18+)"
+                        value={age}
+                        onChange={(e) => setAge(e.target.value)}
+                        className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                          isDark
+                            ? 'bg-[#232342] border-[#3A3A5C] text-white'
+                            : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                        }`}
+                      />
+                      <select
+                        value={gender}
+                        onChange={(e) => setGender(e.target.value as Gender)}
+                        className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                          isDark
+                            ? 'bg-[#232342] border-[#3A3A5C] text-white'
+                            : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
+                        }`}
+                      >
+                        <option value="woman">Woman</option>
+                        <option value="man">Man</option>
+                        <option value="non-binary">Non-binary</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                <input
+                  type="email"
+                  required
+                  maxLength={160}
+                  placeholder="Email address"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
                     isDark
                       ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
                       : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
                   }`}
                 />
-                <div className="grid grid-cols-2 gap-3">
+
+                <div className="relative">
                   <input
-                    type="number"
-                    min={18}
-                    max={100}
+                    type={showPassword ? 'text' : 'password'}
                     required
-                    placeholder="Age"
-                    value={age}
-                    onChange={(e) => setAge(e.target.value)}
-                    className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+                    minLength={6}
+                    placeholder="Password (min. 6 characters)"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className={`w-full px-4 py-3 pr-11 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
                       isDark
-                        ? 'bg-[#232342] border-[#3A3A5C] text-white'
+                        ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
                         : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
                     }`}
                   />
-                  <select
-                    value={gender}
-                    onChange={(e) => setGender(e.target.value as Gender)}
-                    className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                      isDark
-                        ? 'bg-[#232342] border-[#3A3A5C] text-white'
-                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3C0] hover:text-[#6C63FF]"
                   >
-                    <option value="woman">Woman</option>
-                    <option value="man">Man</option>
-                    <option value="non-binary">Non-binary</option>
-                    <option value="other">Other</option>
-                  </select>
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
-              </>
-            )}
 
-            <input
-              type="email"
-              required
-              placeholder="Email address (demo@ashdating.app)"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={`w-full px-4 py-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                isDark
-                  ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
-                  : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-              }`}
-            />
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-3.5 rounded-xl font-bold text-white shadow-md transition active:scale-[0.99] cursor-pointer disabled:opacity-60"
+                  style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
+                >
+                  {submitting ? 'Please wait...' : isLogin ? 'Sign In' : 'Create Free Account'}
+                </button>
+              </form>
 
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                placeholder="Password (password123 for demo)"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={`w-full px-4 py-3 pr-11 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                  isDark
-                    ? 'bg-[#232342] border-[#3A3A5C] text-white placeholder-[#9B9BC0]'
-                    : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#1A1A2E]'
-                }`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((p) => !p)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3C0] hover:text-[#6C63FF]"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-3.5 rounded-xl font-bold text-white shadow-md transition active:scale-[0.99] cursor-pointer disabled:opacity-60"
-              style={{ background: 'linear-gradient(135deg, #6C63FF 0%, #9F7AEA 100%)' }}
-            >
-              {submitting ? 'Please wait...' : isLogin ? 'Sign In' : 'Create Free Account'}
-            </button>
-          </form>
-
-          <div className="text-center pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setIsLogin((p) => !p);
-                setError(null);
-              }}
-              className="text-sm font-semibold text-[#6C63FF] hover:underline cursor-pointer"
-            >
-              {isLogin ? "Don't have an account? Sign up free" : 'Already have an account? Sign in'}
-            </button>
-          </div>
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLogin((p) => !p);
+                    setError(null);
+                    setInfoMsg(null);
+                  }}
+                  className="text-sm font-semibold text-[#6C63FF] hover:underline cursor-pointer"
+                >
+                  {isLogin ? "Don't have an account? Sign up free" : 'Already have an account? Sign in'}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

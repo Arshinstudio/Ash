@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Flame, Heart, ShieldAlert, User } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginModal, type LoginPromptReason } from './components/LoginModal';
 import { ViewProfileModal } from './components/ViewProfileModal';
 import { DiscoverView } from './views/DiscoverView';
@@ -13,13 +14,14 @@ import { PreferencesView } from './views/PreferencesView';
 import { EventsView } from './views/EventsView';
 import { PremiumView } from './views/PremiumView';
 import { SafetyView } from './views/SafetyView';
-import { apiRequest } from './services/api';
-import type {
-  MatchConversation,
-  ReceivedLike,
-  SwipeResponse,
-  UserProfile,
-} from './types/dating';
+import {
+  deleteMatch,
+  loadMatchesAndLikes,
+  recordSwipe,
+  reportAndMaybeBlockUser,
+  respondToLike,
+} from './services/firestoreDating';
+import type { MatchConversation, ReceivedLike, UserProfile } from './types/dating';
 
 type ActiveScreen =
   | { type: 'tab'; tab: 'discover' | 'matches' | 'profile' }
@@ -31,7 +33,7 @@ type ActiveScreen =
   | { type: 'safety' };
 
 function AppShell() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, needsOnboarding, needsVerification } = useAuth();
   const { isDark } = useTheme();
 
   const [screen, setScreen] = useState<ActiveScreen>({ type: 'tab', tab: 'discover' });
@@ -52,6 +54,12 @@ function AppShell() {
     setLoginOpen(true);
   };
 
+  useEffect(() => {
+    if (needsOnboarding || needsVerification) {
+      setLoginOpen(true);
+    }
+  }, [needsOnboarding, needsVerification]);
+
   const loadMatches = useCallback(async () => {
     if (!user) {
       setMatches([]);
@@ -60,10 +68,7 @@ function AppShell() {
     }
     setMatchesLoading(true);
     try {
-      const res = await apiRequest<{
-        matches: MatchConversation[];
-        receivedLikes: ReceivedLike[];
-      }>('/api/matches');
+      const res = await loadMatchesAndLikes(user);
       setMatches(res.matches);
       setReceivedLikes(res.receivedLikes);
     } finally {
@@ -72,7 +77,7 @@ function AppShell() {
   }, [user]);
 
   useEffect(() => {
-    loadMatches();
+    void loadMatches();
   }, [loadMatches]);
 
   useEffect(() => {
@@ -95,18 +100,15 @@ function AppShell() {
   };
 
   const handleUnmatch = async (matchId: string) => {
-    await apiRequest(`/api/matches/${matchId}`, { method: 'DELETE' });
+    await deleteMatch(matchId);
     setMatches((prev) => prev.filter((m) => m.matchId !== matchId));
   };
 
   const handleRespondLike = async (likeId: string, action: 'like' | 'pass') => {
-    const res = await apiRequest<{ isMatch: boolean; match?: MatchConversation }>(
-      `/api/likes/${likeId}/respond`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ action }),
-      }
-    );
+    if (!user) return;
+    const targetLike = receivedLikes.find((l) => l.id === likeId);
+    if (!targetLike) return;
+    const res = await respondToLike(user, likeId, targetLike.user, action);
     setReceivedLikes((prev) => prev.filter((l) => l.id !== likeId));
     if (res.isMatch && res.match) {
       setMatches((prev) => [res.match!, ...prev]);
@@ -118,25 +120,15 @@ function AppShell() {
       promptLogin('like');
       return;
     }
-    const res = await apiRequest<SwipeResponse>('/api/swipe', {
-      method: 'POST',
-      body: JSON.stringify({ targetId: profile.id, action: 'like' }),
-    });
+    const res = await recordSwipe(user, profile, 'like');
     if (res.isMatch && res.match) {
       setMatches((prev) => [res.match!, ...prev]);
     }
   };
 
   const handleReportSubmit = async (blockUser: boolean) => {
-    if (!reportTarget) return;
-    await apiRequest('/api/safety/report', {
-      method: 'POST',
-      body: JSON.stringify({
-        targetId: reportTarget.id,
-        reason: reportReason,
-        blockUser,
-      }),
-    });
+    if (!reportTarget || !user) return;
+    await reportAndMaybeBlockUser(user.id, reportTarget.id, reportReason, blockUser);
     if (blockUser) {
       setMatches((prev) => prev.filter((m) => m.otherUser.id !== reportTarget.id));
       if (screen.type === 'chat' && screen.match.otherUser.id === reportTarget.id) {
@@ -211,7 +203,7 @@ function AppShell() {
             onBack={() => setScreen({ type: 'tab', tab: 'matches' })}
             onViewProfile={(p) => setViewedProfile(p)}
             onReportUser={(p) => setReportTarget(p)}
-            onConversationUpdated={loadMatches}
+            onConversationUpdated={() => void loadMatches()}
           />
         )}
 
@@ -241,7 +233,7 @@ function AppShell() {
         )}
       </main>
 
-      {/* Bottom Tab Bar (matches MainTabNavigator: Discover / Matches / Profile) */}
+      {/* Bottom Tab Bar (Discover / Matches / Profile) */}
       {showBottomTabs && (
         <nav
           aria-label="Primary Navigation"
@@ -347,7 +339,7 @@ function AppShell() {
             <div className="flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => handleReportSubmit(true)}
+                onClick={() => void handleReportSubmit(true)}
                 className="w-full py-2.5 rounded-xl bg-[#FF6B6B] text-white text-sm font-bold cursor-pointer"
               >
                 Report &amp; Block User
@@ -371,10 +363,12 @@ function AppShell() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <AppShell />
-      </AuthProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <AppShell />
+        </AuthProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

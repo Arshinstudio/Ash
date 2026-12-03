@@ -12,7 +12,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { apiRequest } from '../services/api';
+import {
+  markMatchRead,
+  sendChatMessage,
+  subscribeMatchMessages,
+  toggleMessageReaction,
+  updateChatTheme,
+} from '../services/firestoreDating';
 import { CHAT_THEMES, REACTION_EMOJIS } from '../theme/tokens';
 import type { ChatMessage, MatchConversation, UserProfile } from '../types/dating';
 
@@ -43,7 +49,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [themeId, setThemeId] = useState<string>(match.chatThemeId || 'default');
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
-  const [otherTyping, setOtherTyping] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
   const [showImagePrompt, setShowImagePrompt] = useState(false);
   const [imageUrlInput, setImageUrlInput] = useState('');
@@ -55,81 +60,53 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const activeTheme = CHAT_THEMES[themeId] || CHAT_THEMES.default;
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const res = await apiRequest<{ messages: ChatMessage[]; themeId: string }>(
-          `/api/chat/${match.matchId}/messages`
-        );
-        if (!active) return;
-        setMessages(res.messages);
-        setThemeId(res.themeId || 'default');
-        onConversationUpdated();
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    load();
+    if (!user) return;
+    setLoading(true);
+    setThemeId(match.chatThemeId || 'default');
+
+    void markMatchRead(match.matchId, user.id).then(() => {
+      onConversationUpdated();
+    });
+
+    const unsub = subscribeMatchMessages(match.matchId, (msgs) => {
+      setMessages(msgs);
+      setLoading(false);
+    });
+
     return () => {
-      active = false;
+      unsub();
     };
-  }, [match.matchId, onConversationUpdated]);
+  }, [match.matchId, match.chatThemeId, user, onConversationUpdated]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, otherTyping]);
+  }, [messages]);
 
   const sendTextMessage = async (content: string, scheduledFor?: string) => {
-    if (!content.trim()) return;
+    if (!content.trim() || !user) return;
+    const trimmed = content.trim();
     setText('');
     try {
-      const res = await apiRequest<{ message: ChatMessage }>(
-        `/api/chat/${match.matchId}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ content: content.trim(), type: 'text', scheduledFor }),
-        }
-      );
-      setMessages((prev) => [...prev, res.message]);
+      await sendChatMessage(match.matchId, user.id, match.otherUser.id, {
+        content: trimmed,
+        type: 'text',
+        scheduledFor,
+      });
       onConversationUpdated();
-
-      if (!scheduledFor) {
-        setOtherTyping(true);
-        setTimeout(async () => {
-          try {
-            const replyRes = await apiRequest<{ message: ChatMessage }>(
-              `/api/chat/${match.matchId}/reply-sim`,
-              { method: 'POST' }
-            );
-            setMessages((prev) => [...prev, replyRes.message]);
-            onConversationUpdated();
-          } finally {
-            setOtherTyping(false);
-          }
-        }, 1200);
-      }
     } catch {
-      // ignore error
+      setText(trimmed);
     }
   };
 
   const handleSendImage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!imageUrlInput.trim()) return;
+    if (!imageUrlInput.trim() || !user) return;
     try {
-      const res = await apiRequest<{ message: ChatMessage }>(
-        `/api/chat/${match.matchId}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            content: 'Sent a photo',
-            type: 'image',
-            imageUrl: imageUrlInput.trim(),
-          }),
-        }
-      );
-      setMessages((prev) => [...prev, res.message]);
+      await sendChatMessage(match.matchId, user.id, match.otherUser.id, {
+        content: 'Sent a photo',
+        type: 'image',
+        imageUrl: imageUrlInput.trim(),
+      });
       setImageUrlInput('');
       setShowImagePrompt(false);
       onConversationUpdated();
@@ -140,15 +117,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const handleToggleReaction = async (messageId: string, emoji: string) => {
     setReactingMessageId(null);
+    if (!user) return;
     try {
-      const res = await apiRequest<{ message: ChatMessage }>(
-        `/api/chat/${match.matchId}/react`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ messageId, emoji }),
-        }
-      );
-      setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
+      await toggleMessageReaction(match.matchId, messageId, user.id, emoji);
     } catch {
       // ignore
     }
@@ -157,10 +128,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const handleSelectTheme = async (id: string) => {
     setThemeId(id);
     setShowThemes(false);
-    await apiRequest(`/api/chat/${match.matchId}/theme`, {
-      method: 'PUT',
-      body: JSON.stringify({ themeId: id }),
-    });
+    await updateChatTheme(match.matchId, id);
+    onConversationUpdated();
   };
 
   return (
@@ -210,8 +179,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </span>
                 )}
               </div>
-              <p className={`text-xs ${otherTyping ? 'text-[#4ECDC4] font-semibold' : 'text-[#6B7194]'}`}>
-                {otherTyping ? 'Typing...' : match.otherUser.isOnline ? 'Online now' : 'Recently active'}
+              <p className="text-xs text-[#6B7194]">
+                {match.otherUser.isOnline ? 'Online now' : 'Recently active'}
               </p>
             </div>
           </button>
@@ -252,7 +221,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               key={t.id}
               type="button"
-              onClick={() => handleSelectTheme(t.id)}
+              onClick={() => void handleSelectTheme(t.id)}
               className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
                 themeId === t.id
                   ? 'border-[#6C63FF] bg-[#6C63FF]/10 text-[#6C63FF]'
@@ -261,10 +230,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     : 'border-[#E8EAF6] text-[#6B7194]'
               }`}
             >
-              <span
-                className="w-3 h-3 rounded-full"
-                style={{ background: t.accentHex }}
-              />
+              <span className="w-3 h-3 rounded-full" style={{ background: t.accentHex }} />
               <span>{t.name}</span>
             </button>
           ))}
@@ -275,9 +241,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
         {loading ? (
           <div className="text-center py-10 text-sm text-[#6B7194]">Loading conversation...</div>
+        ) : messages.length === 0 ? (
+          <div className="text-center py-10 text-sm text-[#6B7194]">
+            Say hello to {match.otherUser.name} to start your conversation!
+          </div>
         ) : (
           messages.map((msg) => {
-            const isOwn = msg.senderId === user?.id || msg.senderId === 'demo_auth_user';
+            const isOwn = msg.senderId === user?.id;
             const reactions = msg.reactions ? Object.entries(msg.reactions) : [];
 
             return (
@@ -344,7 +314,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <button
                           key={emoji}
                           type="button"
-                          onClick={() => handleToggleReaction(msg.id, emoji)}
+                          onClick={() => void handleToggleReaction(msg.id, emoji)}
                           className="w-7 h-7 rounded-full hover:scale-125 transition text-base cursor-pointer"
                         >
                           {emoji}
@@ -360,7 +330,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <button
                         key={emoji}
                         type="button"
-                        onClick={() => handleToggleReaction(msg.id, emoji)}
+                        onClick={() => void handleToggleReaction(msg.id, emoji)}
                         className={`px-2 py-0.5 rounded-full text-xs border shadow-sm cursor-pointer ${
                           isDark
                             ? 'bg-[#232342] border-[#3A3A5C] text-white'
@@ -376,18 +346,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
             );
           })
         )}
-
-        {otherTyping && (
-          <div className="flex items-start">
-            <div
-              className={`px-4 py-2.5 rounded-2xl rounded-bl-sm text-xs font-medium ${
-                isDark ? 'bg-[#232342] text-[#9B9BC0]' : 'bg-white text-[#6B7194] border border-[#E8EAF6]'
-              }`}
-            >
-              {match.otherUser.name} is typing...
-            </div>
-          </div>
-        )}
         <div ref={endRef} />
       </div>
 
@@ -398,7 +356,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <button
             key={q}
             type="button"
-            onClick={() => sendTextMessage(q)}
+            onClick={() => void sendTextMessage(q)}
             className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium border transition cursor-pointer ${
               isDark
                 ? 'bg-[#1A1A2E] border-[#3A3A5C] text-[#F0F0FF] hover:border-[#6C63FF]'
@@ -421,6 +379,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <input
             type="url"
             required
+            maxLength={500}
             placeholder="Paste image URL to send..."
             value={imageUrlInput}
             onChange={(e) => setImageUrlInput(e.target.value)}
@@ -458,7 +417,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             type="button"
             onClick={() => {
               if (text.trim()) {
-                sendTextMessage(text, scheduledTime);
+                void sendTextMessage(text, scheduledTime);
                 setShowScheduler(false);
               }
             }}
@@ -473,7 +432,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          sendTextMessage(text);
+          void sendTextMessage(text);
         }}
         className={`px-4 py-3 border-t flex items-center gap-2 ${
           isDark ? 'bg-[#1A1A2E] border-[#3A3A5C]' : 'bg-white/95 border-[#E8EAF6]'
@@ -498,6 +457,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         <input
           type="text"
+          maxLength={2000}
           placeholder={`Message ${match.otherUser.name}...`}
           value={text}
           onChange={(e) => setText(e.target.value)}

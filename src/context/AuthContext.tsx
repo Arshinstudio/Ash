@@ -1,42 +1,155 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getStoredToken, setStoredToken } from '../services/api';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { auth, db, googleProvider } from '../lib/firebase';
+import { bootstrapUserProfile, loadAuthUser } from '../services/firestoreDating';
 import type { AuthUser, Gender } from '../types/dating';
+
+interface OnboardingDraft {
+  name: string;
+  age: number;
+  gender: Gender;
+}
 
 interface AuthContextValue {
   user: AuthUser | null;
+  firebaseUser: FirebaseUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  loginDemo: () => Promise<void>;
-  register: (data: {
+  needsVerification: boolean;
+  needsOnboarding: boolean;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  loginWithGoogle: () => Promise<'signed_in' | 'needs_onboarding'>;
+  registerWithEmail: (data: {
     email: string;
     password: string;
     name: string;
     age: number;
     gender: Gender;
-  }) => Promise<void>;
-  logout: () => void;
+  }) => Promise<'signed_in' | 'needs_verification'>;
+  completeOnboarding: (data: OnboardingDraft) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  checkEmailVerified: () => Promise<'verified_signed_in' | 'needs_onboarding' | 'still_unverified'>;
+  logout: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
   refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function draftKey(uid: string): string {
+  return `ash_onboarding_${uid}`;
+}
+
+function saveDraft(uid: string, draft: OnboardingDraft): void {
+  try {
+    sessionStorage.setItem(draftKey(uid), JSON.stringify(draft));
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function readDraft(uid: string): OnboardingDraft | null {
+  try {
+    const raw = sessionStorage.getItem(draftKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as OnboardingDraft;
+    if (!parsed?.name || !parsed?.age || !parsed?.gender) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearDraft(uid: string): void {
+  try {
+    sessionStorage.removeItem(draftKey(uid));
+  } catch {
+    // ignore
+  }
+}
+
+function formatAuthError(err: unknown): Error {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return new Error('Invalid email or password.');
+    case 'auth/email-already-in-use':
+      return new Error('An account with this email already exists.');
+    case 'auth/weak-password':
+      return new Error('Password must be at least 6 characters.');
+    case 'auth/invalid-email':
+      return new Error('Please enter a valid email address.');
+    case 'auth/too-many-requests':
+      return new Error('Too many attempts. Please wait a moment and try again.');
+    case 'auth/popup-closed-by-user':
+      return new Error('Google sign-in popup was closed before completing.');
+    case 'auth/operation-not-allowed':
+      return new Error(
+        'Email/Password sign-in is not enabled yet in Firebase Console (Authentication → Sign-in method). You can enable it there or use Google Sign-In.'
+      );
+    default:
+      return err instanceof Error ? err : new Error('Authentication failed.');
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
-  const refreshUser = useCallback(async () => {
-    const token = getStoredToken();
-    if (!token) {
+  const syncFirebaseUser = useCallback(async (fbUser: FirebaseUser | null) => {
+    setFirebaseUser(fbUser);
+    if (!fbUser) {
       setUser(null);
+      setNeedsVerification(false);
+      setNeedsOnboarding(false);
       setLoading(false);
       return;
     }
+
+    if (!fbUser.emailVerified) {
+      setUser(null);
+      setNeedsVerification(true);
+      setNeedsOnboarding(false);
+      setLoading(false);
+      return;
+    }
+
+    setNeedsVerification(false);
     try {
-      const res = await apiRequest<{ user: AuthUser }>('/api/auth/me');
-      setUser(res.user);
-    } catch {
-      setStoredToken(null);
+      await fbUser.getIdToken(true);
+      let loaded = await loadAuthUser(fbUser);
+      if (!loaded) {
+        const draft = readDraft(fbUser.uid);
+        if (draft) {
+          loaded = await bootstrapUserProfile(fbUser, draft);
+          clearDraft(fbUser.uid);
+        }
+      }
+      if (loaded) {
+        setUser(loaded);
+        setNeedsOnboarding(false);
+      } else {
+        setUser(null);
+        setNeedsOnboarding(true);
+      }
+    } catch (err) {
+      console.error('Failed to sync user session:', err);
       setUser(null);
     } finally {
       setLoading(false);
@@ -44,49 +157,175 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
-    refreshUser();
-  }, [refreshUser]);
-
-  const login = async (email: string, password: string) => {
-    const res = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      void syncFirebaseUser(fbUser);
     });
-    setStoredToken(res.token);
-    setUser(res.user);
+    return () => unsub();
+  }, [syncFirebaseUser]);
+
+  const refreshUser = useCallback(async () => {
+    const current = auth.currentUser;
+    if (current) {
+      await reload(current);
+    }
+    await syncFirebaseUser(auth.currentUser);
+  }, [syncFirebaseUser]);
+
+  const loginWithEmail = async (email: string, password: string): Promise<void> => {
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      await syncFirebaseUser(cred.user);
+    } catch (err) {
+      throw formatAuthError(err);
+    }
   };
 
-  const loginDemo = async () => {
-    const res = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/demo', {
-      method: 'POST',
-    });
-    setStoredToken(res.token);
-    setUser(res.user);
+  const loginWithGoogle = async (): Promise<'signed_in' | 'needs_onboarding'> => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      await cred.user.getIdToken(true);
+      const existing = await loadAuthUser(cred.user);
+      setFirebaseUser(cred.user);
+      setNeedsVerification(false);
+      if (existing) {
+        setUser(existing);
+        setNeedsOnboarding(false);
+        return 'signed_in';
+      }
+      setUser(null);
+      setNeedsOnboarding(true);
+      return 'needs_onboarding';
+    } catch (err) {
+      throw formatAuthError(err);
+    }
   };
 
-  const register = async (data: {
+  const registerWithEmail = async (data: {
     email: string;
     password: string;
     name: string;
     age: number;
     gender: Gender;
-  }) => {
-    const res = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-    setStoredToken(res.token);
-    setUser(res.user);
+  }): Promise<'signed_in' | 'needs_verification'> => {
+    const cleanName = data.name.trim();
+    const ageNum = Number(data.age);
+    if (!cleanName) {
+      throw new Error('Full name is required.');
+    }
+    if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+      throw new Error('You must be at least 18 years old to register.');
+    }
+    if (data.password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
+
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, data.email.trim(), data.password);
+      await updateProfile(cred.user, { displayName: cleanName });
+      saveDraft(cred.user.uid, { name: cleanName, age: ageNum, gender: data.gender });
+      await sendEmailVerification(cred.user);
+      setFirebaseUser(cred.user);
+      setUser(null);
+      setNeedsVerification(true);
+      setNeedsOnboarding(false);
+      return 'needs_verification';
+    } catch (err) {
+      throw formatAuthError(err);
+    }
   };
 
-  const logout = () => {
-    setStoredToken(null);
+  const completeOnboarding = async (data: OnboardingDraft): Promise<void> => {
+    const current = auth.currentUser;
+    if (!current) throw new Error('No authenticated session found.');
+    if (!current.emailVerified) throw new Error('Please verify your email address first.');
+    const ageNum = Number(data.age);
+    if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
+      throw new Error('You must be at least 18 years old to join ASH.');
+    }
+    await current.getIdToken(true);
+    const created = await bootstrapUserProfile(current, {
+      name: data.name.trim(),
+      age: ageNum,
+      gender: data.gender,
+    });
+    clearDraft(current.uid);
+    setUser(created);
+    setNeedsOnboarding(false);
+    setNeedsVerification(false);
+  };
+
+  const resendVerificationEmail = async (): Promise<void> => {
+    const current = auth.currentUser;
+    if (!current) throw new Error('No active sign-up session.');
+    try {
+      await sendEmailVerification(current);
+    } catch (err) {
+      throw formatAuthError(err);
+    }
+  };
+
+  const checkEmailVerified = async (): Promise<
+    'verified_signed_in' | 'needs_onboarding' | 'still_unverified'
+  > => {
+    const current = auth.currentUser;
+    if (!current) return 'still_unverified';
+    await reload(current);
+    if (!current.emailVerified) {
+      return 'still_unverified';
+    }
+    await current.getIdToken(true);
+    setNeedsVerification(false);
+    let loaded = await loadAuthUser(current);
+    if (!loaded) {
+      const draft = readDraft(current.uid);
+      if (draft) {
+        loaded = await bootstrapUserProfile(current, draft);
+        clearDraft(current.uid);
+      }
+    }
+    if (loaded) {
+      setUser(loaded);
+      setNeedsOnboarding(false);
+      return 'verified_signed_in';
+    }
     setUser(null);
+    setNeedsOnboarding(true);
+    return 'needs_onboarding';
+  };
+
+  const logout = async (): Promise<void> => {
+    const current = auth.currentUser;
+    if (current && current.emailVerified && user) {
+      await updateDoc(doc(db, 'publicProfiles', current.uid), {
+        isOnline: false,
+        lastActive: serverTimestamp(),
+      }).catch(() => {});
+    }
+    await signOut(auth);
+    setFirebaseUser(null);
+    setUser(null);
+    setNeedsVerification(false);
+    setNeedsOnboarding(false);
   };
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, loginDemo, register, logout, setUser, refreshUser }}
+      value={{
+        user,
+        firebaseUser,
+        loading,
+        needsVerification,
+        needsOnboarding,
+        loginWithEmail,
+        loginWithGoogle,
+        registerWithEmail,
+        completeOnboarding,
+        resendVerificationEmail,
+        checkEmailVerified,
+        logout,
+        setUser,
+        refreshUser,
+      }}
     >
       {children}
     </AuthContext.Provider>

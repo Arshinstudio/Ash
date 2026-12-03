@@ -1,0 +1,534 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-Deny Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection health check document (read-only probe)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Reusable Global Security Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCompoundId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 257 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: PublicProfile (Zero PII, 18+ enforced, non-self-verifiable)
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+        'id', 'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
+        'interests', 'occupation', 'locationName', 'isVerified',
+        'isOnline', 'showMe', 'createdAt', 'lastActive'
+      ])
+      && data.keys().hasOnly([
+        'id', 'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
+        'interests', 'occupation', 'locationName', 'isVerified',
+        'isOnline', 'showMe', 'createdAt', 'lastActive'
+      ])
+      && data.id is string
+      && isValidId(data.id)
+      && data.id == userId
+      && data.id == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && data.age is number && data.age >= 18 && data.age <= 100
+      && data.gender is string && data.gender in ['woman', 'man', 'non-binary', 'other']
+      && data.bio is string && data.bio.size() <= 500
+      && data.photoURL is string && data.photoURL.size() <= 500
+      && data.photos is list && data.photos.size() <= 6
+      && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 500))
+      && data.interests is list && data.interests.size() <= 15
+      && (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 40))
+      && data.occupation is string && data.occupation.size() <= 80
+      && data.locationName is string && data.locationName.size() <= 100
+      && data.isVerified is bool
+      && data.isOnline is bool
+      && data.showMe is bool
+      && data.createdAt is timestamp
+      && data.lastActive is timestamp;
+    }
+
+    // Validation Blueprint: UserPreferences
+    function isValidPreferences(prefs) {
+      return prefs is map
+      && prefs.keys().hasAll([
+        'ageMin', 'ageMax', 'maxDistance', 'genderPreference', 'showMe',
+        'notifMatches', 'notifMessages', 'notifLikes', 'notifEvents',
+        'showOnlineStatus', 'showDistance', 'incognitoMode'
+      ])
+      && prefs.keys().hasOnly([
+        'ageMin', 'ageMax', 'maxDistance', 'genderPreference', 'showMe',
+        'notifMatches', 'notifMessages', 'notifLikes', 'notifEvents',
+        'showOnlineStatus', 'showDistance', 'incognitoMode'
+      ])
+      && prefs.ageMin is number && prefs.ageMin >= 18 && prefs.ageMin <= 100
+      && prefs.ageMax is number && prefs.ageMax >= prefs.ageMin && prefs.ageMax <= 100
+      && prefs.maxDistance is number && prefs.maxDistance >= 1 && prefs.maxDistance <= 500
+      && prefs.genderPreference is string && prefs.genderPreference in ['women', 'men', 'everyone']
+      && prefs.showMe is bool
+      && prefs.notifMatches is bool
+      && prefs.notifMessages is bool
+      && prefs.notifLikes is bool
+      && prefs.notifEvents is bool
+      && prefs.showOnlineStatus is bool
+      && prefs.showDistance is bool
+      && prefs.incognitoMode is bool;
+    }
+
+    // Validation Blueprint: PrivateUser (Owner-Only PII)
+    function isValidPrivateUser(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'isPremium', 'premiumPlan', 'swipesUsedToday',
+        'superLikesUsedToday', 'lastSwipeDate', 'badgeIds', 'preferences',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'isPremium', 'premiumPlan', 'swipesUsedToday',
+        'superLikesUsedToday', 'lastSwipeDate', 'badgeIds', 'preferences',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid is string
+      && isValidId(data.uid)
+      && data.uid == userId
+      && data.uid == request.auth.uid
+      && data.email is string && data.email.size() <= 160
+      && data.isPremium is bool
+      && data.premiumPlan is string && data.premiumPlan in ['none', 'trial', 'monthly', 'yearly']
+      && data.swipesUsedToday is number && data.swipesUsedToday >= 0 && data.swipesUsedToday <= 10000
+      && data.superLikesUsedToday is number && data.superLikesUsedToday >= 0 && data.superLikesUsedToday <= 1000
+      && data.lastSwipeDate is string && data.lastSwipeDate.size() <= 20
+      && data.badgeIds is list && data.badgeIds.size() <= 10
+      && (data.badgeIds.size() == 0 || (data.badgeIds[0] is string && data.badgeIds[0].size() <= 40))
+      && isValidPreferences(data.preferences)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SwipeRecord
+    function isValidSwipe(data, userId, targetId) {
+      return data.keys().hasAll(['ownerId', 'targetId', 'action', 'createdAt'])
+      && data.keys().hasOnly(['ownerId', 'targetId', 'action', 'createdAt'])
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.ownerId == userId && data.ownerId == request.auth.uid
+      && data.targetId is string && isValidId(data.targetId) && data.targetId == targetId
+      && data.targetId != data.ownerId
+      && data.action is string && data.action in ['like', 'pass', 'superlike']
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: BlockRecord
+    function isValidBlock(data, userId, targetId) {
+      return data.keys().hasAll(['ownerId', 'targetId', 'createdAt'])
+      && data.keys().hasOnly(['ownerId', 'targetId', 'createdAt'])
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.ownerId == userId && data.ownerId == request.auth.uid
+      && data.targetId is string && isValidId(data.targetId) && data.targetId == targetId
+      && data.targetId != data.ownerId
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: EmergencyContact
+    function isValidEmergencyContact(data, userId, contactId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'phone', 'relation', 'createdAt'])
+      && data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'relation', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == contactId
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.ownerId == userId && data.ownerId == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
+      && data.relation is string && data.relation.size() <= 50
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: LikeInteraction
+    function isValidLike(data, likeId) {
+      return data.keys().hasAll(['id', 'fromUid', 'toUid', 'type', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['id', 'fromUid', 'toUid', 'type', 'status', 'createdAt', 'updatedAt'])
+      && data.id is string && isValidCompoundId(data.id) && data.id == likeId
+      && data.fromUid is string && isValidId(data.fromUid)
+      && data.toUid is string && isValidId(data.toUid)
+      && data.fromUid != data.toUid
+      && data.id == data.fromUid + '_' + data.toUid
+      && data.type is string && data.type in ['like', 'superlike']
+      && data.status is string && data.status in ['pending', 'matched', 'passed']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MatchConversation
+    function isValidMatch(data, matchId) {
+      return data.keys().hasAll([
+        'id', 'uidA', 'uidB', 'chatThemeId', 'lastMessageText',
+        'lastMessageSenderId', 'lastMessageAt', 'unreadA', 'unreadB',
+        'matchedAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'uidA', 'uidB', 'chatThemeId', 'lastMessageText',
+        'lastMessageSenderId', 'lastMessageAt', 'unreadA', 'unreadB',
+        'matchedAt', 'updatedAt'
+      ])
+      && data.id is string && isValidCompoundId(data.id) && data.id == matchId
+      && data.uidA is string && isValidId(data.uidA)
+      && data.uidB is string && isValidId(data.uidB)
+      && data.uidA < data.uidB
+      && data.id == data.uidA + '_' + data.uidB
+      && data.chatThemeId is string && data.chatThemeId.size() <= 40
+      && data.lastMessageText is string && data.lastMessageText.size() <= 500
+      && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
+      && data.lastMessageAt is timestamp
+      && data.unreadA is number && data.unreadA >= 0 && data.unreadA <= 10000
+      && data.unreadB is number && data.unreadB >= 0 && data.unreadB <= 10000
+      && data.matchedAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatMessage
+    function isValidMessage(data, matchId, messageId) {
+      return data.keys().hasAll([
+        'id', 'matchId', 'uidA', 'uidB', 'senderId', 'content',
+        'type', 'imageUrl', 'scheduledFor', 'read', 'reactions', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'matchId', 'uidA', 'uidB', 'senderId', 'content',
+        'type', 'imageUrl', 'scheduledFor', 'read', 'reactions', 'createdAt'
+      ])
+      && data.id is string && isValidId(data.id) && data.id == messageId
+      && data.matchId is string && isValidCompoundId(data.matchId) && data.matchId == matchId
+      && data.uidA is string && isValidId(data.uidA)
+      && data.uidB is string && isValidId(data.uidB)
+      && data.senderId is string && isValidId(data.senderId)
+      && (data.senderId == data.uidA || data.senderId == data.uidB)
+      && data.content is string && data.content.size() <= 2000
+      && data.type is string && data.type in ['text', 'image']
+      && data.imageUrl is string && data.imageUrl.size() <= 500
+      && data.scheduledFor is string && data.scheduledFor.size() <= 80
+      && data.read is bool
+      && data.reactions is map
+      && data.reactions.size() <= 6
+      && data.reactions.keys().hasOnly(['❤️', '😂', '😮', '😢', '👏', '🔥'])
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: SocialEvent
+    function isValidEvent(data, eventId) {
+      return data.keys().hasAll([
+        'id', 'creatorId', 'title', 'description', 'category',
+        'location', 'startTime', 'maxAttendees', 'attendeeIds',
+        'hostName', 'imageUrl', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'creatorId', 'title', 'description', 'category',
+        'location', 'startTime', 'maxAttendees', 'attendeeIds',
+        'hostName', 'imageUrl', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && isValidId(data.id) && data.id == eventId
+      && data.creatorId is string && isValidId(data.creatorId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.description is string && data.description.size() <= 600
+      && data.category is string && data.category in ['networking', 'singles_mixer', 'social_party', 'speed_dating', 'activity']
+      && data.location is string && data.location.size() >= 1 && data.location.size() <= 150
+      && data.startTime is string && data.startTime.size() <= 40
+      && data.maxAttendees is number && data.maxAttendees >= 2 && data.maxAttendees <= 200
+      && data.attendeeIds is list && data.attendeeIds.size() <= data.maxAttendees && data.attendeeIds.size() <= 200
+      && (data.attendeeIds.size() == 0 || (data.attendeeIds[0] is string && isValidId(data.attendeeIds[0])))
+      && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+      && data.imageUrl is string && data.imageUrl.size() <= 500
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SafetyReport
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll(['id', 'reporterUid', 'targetUid', 'reason', 'createdAt'])
+      && data.keys().hasOnly(['id', 'reporterUid', 'targetUid', 'reason', 'createdAt'])
+      && data.id is string && isValidId(data.id) && data.id == reportId
+      && data.reporterUid is string && isValidId(data.reporterUid) && data.reporterUid == request.auth.uid
+      && data.targetUid is string && isValidId(data.targetUid) && data.targetUid != request.auth.uid
+      && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+      && data.createdAt is timestamp;
+    }
+
+    // Master Gate helper for match subcollection
+    function isMatchParticipant(matchId) {
+      let matchData = get(/databases/$(database)/documents/matches/$(matchId)).data;
+      return matchData.uidA == request.auth.uid || matchData.uidB == request.auth.uid;
+    }
+
+    // Collection: Public Profiles (Zero PII, 18+ Enforced, Non-Self-Verifiable)
+    match /publicProfiles/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (
+        isOwner(userId)
+        || (existing().showMe == true && existing().age >= 18)
+        || exists(/databases/$(database)/documents/matches/$(request.auth.uid + '_' + userId))
+        || exists(/databases/$(database)/documents/matches/$(userId + '_' + request.auth.uid))
+        || exists(/databases/$(database)/documents/likes/$(userId + '_' + request.auth.uid))
+      );
+      allow list: if isVerifiedUser() && existing().showMe == true && existing().age >= 18;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().isVerified == false
+        && incoming().createdAt == request.time
+        && incoming().lastActive == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().isVerified == existing().isVerified
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastActive == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
+          'interests', 'occupation', 'locationName', 'isOnline', 'showMe', 'lastActive'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // Collection: Private User Accounts (Owner-Only PII)
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPrivateUser(incoming(), userId)
+        && incoming().isPremium == false
+        && incoming().premiumPlan == 'none'
+        && incoming().swipesUsedToday == 0
+        && incoming().superLikesUsedToday == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPrivateUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update discovery/notification preferences
+          incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'updatedAt'])
+          // Action 2: Update daily swipe counters
+          || incoming().diff(existing()).affectedKeys().hasOnly(['swipesUsedToday', 'superLikesUsedToday', 'lastSwipeDate', 'updatedAt'])
+          // Action 3: Update premium trial/plan status
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isPremium', 'premiumPlan', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Subcollection: Swipes (Master Gate on parent /users/{userId})
+      match /swipes/{targetId} {
+        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isVerifiedUser() && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && isOwner(userId)
+          && isValidSwipe(incoming(), userId, targetId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection: Blocked Users
+      match /blocks/{targetId} {
+        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isVerifiedUser() && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && isOwner(userId)
+          && isValidBlock(incoming(), userId, targetId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(targetId)
+          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Subcollection: Emergency Contacts
+      match /emergencyContacts/{contactId} {
+        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(contactId)
+          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isVerifiedUser() && isValidId(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(contactId)
+          && isOwner(userId)
+          && isValidEmergencyContact(incoming(), userId, contactId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(contactId)
+          && isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // Collection: Likes
+    match /likes/{likeId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(likeId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidCompoundId(likeId)
+        && isValidLike(incoming(), likeId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+      allow update: if isVerifiedUser()
+        && isValidCompoundId(likeId)
+        && isValidLike(incoming(), likeId)
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().status in ['matched', 'passed']
+        && incoming().id == existing().id
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidCompoundId(likeId)
+        && existing().fromUid == request.auth.uid
+        && existing().status == 'pending';
+    }
+
+    // Collection: Matches
+    match /matches/{matchId} {
+      allow get: if isVerifiedUser() && isValidCompoundId(matchId)
+        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidCompoundId(matchId)
+        && isValidMatch(incoming(), matchId)
+        && (incoming().uidA == request.auth.uid || incoming().uidB == request.auth.uid)
+        && incoming().matchedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().uidA))
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().uidB))
+        && (
+          (incoming().uidA == request.auth.uid && exists(/databases/$(database)/documents/likes/$(incoming().uidB + '_' + request.auth.uid)))
+          || (incoming().uidB == request.auth.uid && exists(/databases/$(database)/documents/likes/$(incoming().uidA + '_' + request.auth.uid)))
+        );
+      allow update: if isVerifiedUser()
+        && isValidCompoundId(matchId)
+        && isValidMatch(incoming(), matchId)
+        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid)
+        && incoming().id == existing().id
+        && incoming().uidA == existing().uidA
+        && incoming().uidB == existing().uidB
+        && incoming().matchedAt == existing().matchedAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update chat theme
+          incoming().diff(existing()).affectedKeys().hasOnly(['chatThemeId', 'updatedAt'])
+          // Action 2: Send message metadata update
+          || incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadA', 'unreadB', 'updatedAt'])
+          // Action 3: Mark read
+          || incoming().diff(existing()).affectedKeys().hasOnly(['unreadA', 'unreadB', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidCompoundId(matchId)
+        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+
+      // Subcollection: Chat Messages (Master Gate on /matches/{matchId})
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isMatchParticipant(matchId);
+        allow list: if isVerifiedUser() && isValidCompoundId(matchId)
+          && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+        allow create: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isValidMessage(incoming(), matchId, messageId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().uidA == get(/databases/$(database)/documents/matches/$(matchId)).data.uidA
+          && incoming().uidB == get(/databases/$(database)/documents/matches/$(matchId)).data.uidB
+          && (incoming().uidA == request.auth.uid || incoming().uidB == request.auth.uid);
+        allow update: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isValidMessage(incoming(), matchId, messageId)
+          && isMatchParticipant(matchId)
+          && incoming().id == existing().id
+          && incoming().matchId == existing().matchId
+          && incoming().uidA == existing().uidA
+          && incoming().uidB == existing().uidB
+          && incoming().senderId == existing().senderId
+          && incoming().content == existing().content
+          && incoming().type == existing().type
+          && incoming().imageUrl == existing().imageUrl
+          && incoming().scheduledFor == existing().scheduledFor
+          && incoming().createdAt == existing().createdAt
+          && (
+            // Action 1: Mark message read by recipient
+            (existing().senderId != request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+            // Action 2: Toggle emoji reaction
+            || incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+          );
+        allow delete: if isVerifiedUser() && isValidCompoundId(matchId) && isValidId(messageId)
+          && isMatchParticipant(matchId);
+      }
+    }
+
+    // Collection: Community Events
+    match /events/{eventId} {
+      allow get: if isVerifiedUser() && isValidId(eventId) && existing().maxAttendees >= 2;
+      allow list: if isVerifiedUser() && existing().maxAttendees >= 2;
+      allow create: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidEvent(incoming(), eventId)
+        && incoming().creatorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidEvent(incoming(), eventId)
+        && incoming().id == existing().id
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['attendeeIds', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(eventId) && existing().creatorId == request.auth.uid;
+    }
+
+    // Collection: Safety Reports (Write-Only)
+    match /reports/{reportId} {
+      allow read, update, delete: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && incoming().createdAt == request.time;
+    }
+  }
+}
