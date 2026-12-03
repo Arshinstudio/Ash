@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { LocationFields } from '../components/LocationFields';
 import { updateUserPreferences } from '../services/firestoreDating';
 import type { GenderPreference, UserPreferences } from '../types/dating';
 
@@ -15,7 +16,10 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
   const [prefs, setPrefs] = useState<UserPreferences>(
     user?.preferences || {
       ageRange: { min: 21, max: 38 },
-      maxDistance: 50,
+      maxDistance: 20000,
+      preferredCountry: '',
+      preferredState: '',
+      preferredCity: '',
       genderPreference: 'everyone',
       showMe: true,
       notifications: { matches: true, messages: true, likes: true, events: true },
@@ -136,17 +140,62 @@ export const PreferencesView: React.FC<PreferencesViewProps> = ({ onBack }) => {
           </div>
 
           <div>
-            <div className="flex justify-between text-sm font-bold mb-2">
-              <span>Maximum Distance</span>
-              <span className="text-[#6C63FF]">{prefs.maxDistance} km</span>
+            <div className="flex justify-between items-center text-sm font-bold mb-2">
+              <span>Preferred Location</span>
+              <span className="text-xs font-medium text-[#6B7194]">All India &amp; Global</span>
+            </div>
+            <LocationFields
+              country={prefs.preferredCountry || ''}
+              state={prefs.preferredState || ''}
+              city={prefs.preferredCity || ''}
+              allowAny
+              onChange={(loc) =>
+                setPrefs((p) => ({
+                  ...p,
+                  preferredCountry: loc.country,
+                  preferredState: loc.state,
+                  preferredCity: loc.city,
+                }))
+              }
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between items-center text-sm font-bold mb-2">
+              <span>Maximum Distance (City-to-City)</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[#6C63FF]">
+                  {prefs.maxDistance >= 20000 ? 'Any Distance' : `${prefs.maxDistance} km`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrefs((p) => ({
+                      ...p,
+                      maxDistance: p.maxDistance >= 20000 ? 150 : 20000,
+                    }))
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    prefs.maxDistance >= 20000
+                      ? 'bg-[#6C63FF] text-white border-[#6C63FF]'
+                      : isDark
+                        ? 'bg-[#232342] border-[#3A3A5C] text-[#9B9BC0]'
+                        : 'bg-[#F5F6FF] border-[#E8EAF6] text-[#6B7194]'
+                  }`}
+                >
+                  Any
+                </button>
+              </div>
             </div>
             <input
               type="range"
-              min={5}
-              max={150}
-              value={prefs.maxDistance}
+              min={10}
+              max={2000}
+              step={10}
+              disabled={prefs.maxDistance >= 20000}
+              value={prefs.maxDistance >= 20000 ? 2000 : prefs.maxDistance}
               onChange={(e) => setPrefs((p) => ({ ...p, maxDistance: Number(e.target.value) }))}
-              className="w-full accent-[#6C63FF]"
+              className="w-full accent-[#6C63FF] disabled:opacity-45"
             />
           </div>
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, Flame, MailCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { LocationFields } from './LocationFields';
 import type { Gender } from '../types/dating';
 
 export type LoginPromptReason = 'like' | 'superlike' | 'view' | 'limit' | 'banner' | 'matches';
@@ -37,7 +38,7 @@ const PROMPT_COPY: Record<LoginPromptReason, { title: string; subtitle: string }
   },
   banner: {
     title: 'Welcome to ASH',
-    subtitle: 'Join verified singles across Punjab and start real conversations today.',
+    subtitle: 'Connect with verified Indian singles across India and the global Indian community.',
   },
 };
 
@@ -67,6 +68,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [name, setName] = useState('');
   const [age, setAge] = useState('25');
   const [gender, setGender] = useState<Gender>('woman');
+  const [country, setCountry] = useState('');
+  const [state, setState] = useState('');
+  const [city, setCity] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +103,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         setError('Please enter your full name.');
         return;
       }
+      if (!country.trim() || !state.trim() || !city.trim()) {
+        setError('Please select your country, state, and city.');
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -114,6 +122,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           name,
           age: Number(age),
           gender,
+          country: country.trim(),
+          state: state.trim(),
+          city: city.trim(),
         });
         if (res === 'signed_in') {
           onSuccess?.();
@@ -158,12 +169,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setError('Please enter your display name.');
       return;
     }
+    if (!country.trim() || !state.trim() || !city.trim()) {
+      setError('Please select your country, state, and city.');
+      return;
+    }
     setSubmitting(true);
     try {
       await completeOnboarding({
         name: name.trim(),
         age: ageNum,
         gender,
+        country: country.trim(),
+        state: state.trim(),
+        city: city.trim(),
       });
       onSuccess?.();
       onClose();
@@ -216,7 +234,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
       <div
-        className={`relative w-full max-w-md rounded-3xl shadow-2xl overflow-hidden transition-colors ${
+        className={`relative w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl shadow-2xl transition-colors ${
           isDark ? 'bg-[#1A1A2E] text-[#F0F0FF] border border-[#3A3A5C]' : 'bg-white text-[#1A1A2E]'
         }`}
       >
@@ -251,7 +269,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             {needsVerification
               ? `We sent a verification link to ${firebaseUser?.email || 'your email'}.`
               : needsOnboarding
-                ? 'Confirm your name, age (18+ required), and gender to finish creating your ASH account.'
+                ? 'Confirm your name, age (18+ required), gender, and city to finish creating your ASH account.'
                 : copy.subtitle}
           </p>
         </div>
@@ -354,6 +372,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <option value="other">Other</option>
                 </select>
               </div>
+              <LocationFields
+                country={country}
+                state={state}
+                city={city}
+                required
+                compact
+                onChange={(loc) => {
+                  setCountry(loc.country);
+                  setState(loc.state);
+                  setCity(loc.city);
+                }}
+              />
               <button
                 type="submit"
                 disabled={submitting}
@@ -460,6 +490,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         <option value="other">Other</option>
                       </select>
                     </div>
+                    <LocationFields
+                      country={country}
+                      state={state}
+                      city={city}
+                      required
+                      compact
+                      onChange={(loc) => {
+                        setCountry(loc.country);
+                        setState(loc.state);
+                        setCity(loc.city);
+                      }}
+                    />
                   </>
                 )}
 

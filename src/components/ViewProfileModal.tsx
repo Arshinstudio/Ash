@@ -85,8 +85,12 @@ export const ViewProfileModal: React.FC<ViewProfileModalProps> = ({
             <div className={`flex flex-wrap items-center gap-3 mt-2 text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               <span className="inline-flex items-center gap-1">
                 <MapPin className="w-3.5 h-3.5 text-[#6C63FF]" />
-                {profile.locationName || 'Punjab, India'}
-                {typeof profile.distance === 'number' ? ` (${profile.distance} km away)` : ''}
+                {profile.locationName || 'India'}
+                {profile.distance === 0
+                  ? ' (Same city)'
+                  : typeof profile.distance === 'number'
+                    ? ` (~${profile.distance} km away)`
+                    : ''}
               </span>
               {profile.occupation && (
                 <span className="inline-flex items-center gap-1">

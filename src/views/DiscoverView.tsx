@@ -358,11 +358,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <Sparkles className="w-10 h-10" />
             </div>
             <h3 className="text-xl font-extrabold mb-2">
-              {isGuest ? 'Meet Real Singles in Punjab' : "You've Seen Everyone Nearby"}
+              {isGuest ? 'Meet Real Singles Across India & Worldwide' : "You've Seen Everyone Nearby"}
             </h3>
             <p className={`text-sm mb-6 max-w-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               {isGuest
-                ? 'Sign in or create an 18+ account to discover real members across Punjab and start matching.'
+                ? 'Sign in or create an 18+ account to discover real members across India and the global Indian community.'
                 : 'Refresh the stack or widen your distance and age filters to discover more matches.'}
             </p>
             <div className="flex gap-3">

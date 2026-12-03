@@ -3,6 +3,7 @@ import { ArrowLeft, Check, Compass, Heart, MapPin, SlidersHorizontal, Trophy } f
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { getDiscoverableProfiles, getTopPicks } from '../services/firestoreDating';
+import { EXPLORE_LOCATION_HUBS } from '../data/locations';
 import type { UserProfile } from '../types/dating';
 
 interface ExploreViewProps {
@@ -24,10 +25,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState<'recent' | 'distance' | 'newest'>('recent');
   const [gender, setGender] = useState<'everyone' | 'women' | 'men'>('everyone');
-  const [city, setCity] = useState<string>('All Punjab');
+  const [city, setCity] = useState<string>('All Locations');
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
-
-  const PUNJAB_CITIES = ['All Punjab', 'Chandigarh', 'Mohali', 'Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala'];
 
   useEffect(() => {
     let active = true;
@@ -44,7 +43,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         const list =
           mode === 'topPicks'
             ? await getTopPicks(user)
-            : await getDiscoverableProfiles(user, { sortBy, gender, city });
+            : await getDiscoverableProfiles(user, {
+                sortBy,
+                gender,
+                city,
+                country: '',
+                state: '',
+                maxDistance: 20000,
+              });
         if (active) setProfiles(list);
       } finally {
         if (active) setLoading(false);
@@ -79,12 +85,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 <Compass className="w-5 h-5 text-[#4ECDC4]" />
               )}
               <h1 className="text-xl font-extrabold">
-                {mode === 'topPicks' ? 'Punjab Top Picks' : 'Explore Punjab'}
+                {mode === 'topPicks' ? 'Top Picks' : 'Explore'}
               </h1>
             </div>
             <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
               {mode === 'topPicks'
-                ? 'Standout profiles curated across Punjab'
+                ? 'Standout profiles across India & the global community'
                 : 'Browse profiles by city, activity, and distance'}
             </p>
           </div>
@@ -127,7 +133,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {PUNJAB_CITIES.map((c) => (
+            {EXPLORE_LOCATION_HUBS.map((c) => (
               <button
                 key={c}
                 type="button"
@@ -170,7 +176,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             <Compass className="w-10 h-10 mx-auto mb-3 text-[#4ECDC4]" />
             <h3 className="text-base font-bold mb-1">No profiles match these filters yet</h3>
             <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-              Check back soon or try selecting All Punjab.
+              Check back soon or try selecting All Locations.
             </p>
           </div>
         ) : (
@@ -210,8 +216,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     <div className="flex items-center gap-1 text-[11px] text-white/80">
                       <MapPin className="w-3 h-3 text-[#4ECDC4]" />
                       <span className="truncate">
-                        {p.locationName || 'Punjab, India'}
-                        {typeof p.distance === 'number' ? ` • ${p.distance} km away` : ''}
+                        {p.locationName || 'India'}
+                        {p.distance === 0
+                          ? ' • Same city'
+                          : typeof p.distance === 'number'
+                            ? ` • ~${p.distance} km away`
+                            : ''}
                       </span>
                     </div>
                   </div>

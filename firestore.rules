@@ -64,7 +64,7 @@ service cloud.firestore {
         || exists(/databases/$(database)/documents/blocks/$(u2 + '_' + u1));
     }
 
-    // Validation Blueprint: PublicProfile (Zero PII, 18+ enforced, non-self-verifiable)
+    // Validation Blueprint: PublicProfile (Zero PII, 18+ enforced, non-self-verifiable, coarse city/state/country only)
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll([
         'id', 'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
@@ -73,8 +73,8 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
-        'interests', 'occupation', 'locationName', 'isVerified',
-        'isOnline', 'showMe', 'createdAt', 'lastActive'
+        'interests', 'occupation', 'country', 'state', 'city', 'locationName',
+        'isVerified', 'isOnline', 'showMe', 'createdAt', 'lastActive'
       ])
       && data.id is string
       && isValidUid(data.id)
@@ -90,7 +90,10 @@ service cloud.firestore {
       && data.interests is list && data.interests.size() <= 15
       && (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 40))
       && data.occupation is string && data.occupation.size() <= 80
-      && data.locationName is string && data.locationName.size() <= 100
+      && (!('country' in data) || (data.country is string && data.country.size() >= 1 && data.country.size() <= 80))
+      && (!('state' in data) || (data.state is string && data.state.size() >= 1 && data.state.size() <= 80))
+      && (!('city' in data) || (data.city is string && data.city.size() >= 1 && data.city.size() <= 80))
+      && data.locationName is string && data.locationName.size() <= 160
       && data.isVerified is bool
       && data.isOnline is bool
       && data.showMe is bool
@@ -107,13 +110,17 @@ service cloud.firestore {
         'showOnlineStatus', 'showDistance', 'incognitoMode'
       ])
       && prefs.keys().hasOnly([
-        'ageMin', 'ageMax', 'maxDistance', 'genderPreference', 'showMe',
+        'ageMin', 'ageMax', 'maxDistance', 'preferredCountry', 'preferredState', 'preferredCity',
+        'genderPreference', 'showMe',
         'notifMatches', 'notifMessages', 'notifLikes', 'notifEvents',
         'showOnlineStatus', 'showDistance', 'incognitoMode'
       ])
       && prefs.ageMin is number && prefs.ageMin >= 18 && prefs.ageMin <= 100
       && prefs.ageMax is number && prefs.ageMax >= prefs.ageMin && prefs.ageMax <= 100
-      && prefs.maxDistance is number && prefs.maxDistance >= 1 && prefs.maxDistance <= 500
+      && prefs.maxDistance is number && prefs.maxDistance >= 1 && prefs.maxDistance <= 20000
+      && (!('preferredCountry' in prefs) || (prefs.preferredCountry is string && prefs.preferredCountry.size() <= 80))
+      && (!('preferredState' in prefs) || (prefs.preferredState is string && prefs.preferredState.size() <= 80))
+      && (!('preferredCity' in prefs) || (prefs.preferredCity is string && prefs.preferredCity.size() <= 80))
       && prefs.genderPreference is string && prefs.genderPreference in ['women', 'men', 'everyone']
       && prefs.showMe is bool
       && prefs.notifMatches is bool
@@ -330,6 +337,7 @@ service cloud.firestore {
         && isValidUid(userId)
         && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
+        && incoming().keys().hasAll(['country', 'state', 'city'])
         && incoming().isVerified == false
         && incoming().createdAt == request.time
         && incoming().lastActive == request.time;
@@ -343,7 +351,8 @@ service cloud.firestore {
         && incoming().lastActive == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'age', 'gender', 'bio', 'photoURL', 'photos',
-          'interests', 'occupation', 'locationName', 'isOnline', 'showMe', 'lastActive'
+          'interests', 'occupation', 'country', 'state', 'city', 'locationName',
+          'isOnline', 'showMe', 'lastActive'
         ]);
       allow delete: if isVerifiedUser() && isValidUid(userId) && isOwner(userId);
     }

@@ -31,8 +31,8 @@ interface ChatViewProps {
 }
 
 const ICEBREAKERS = [
-  'Best chai or coffee spot in Punjab?',
-  'Any Himachal road trips planned soon?',
+  'Best chai or coffee spot in your city?',
+  'Any weekend road trips planned soon?',
   "What's your ideal Sunday morning?",
 ];
 

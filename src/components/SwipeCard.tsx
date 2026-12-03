@@ -182,8 +182,12 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
           <div className="flex items-center gap-1.5 text-xs font-medium text-white/80 mb-2">
             <MapPin className="w-3.5 h-3.5 text-[#4ECDC4]" />
             <span>
-              {profile.locationName || 'Punjab, India'}
-              {typeof profile.distance === 'number' ? ` • ${profile.distance} km away` : ''}
+              {profile.locationName || 'India'}
+              {profile.distance === 0
+                ? ' • Same city'
+                : typeof profile.distance === 'number'
+                  ? ` • ~${profile.distance} km away`
+                  : ''}
             </span>
             {profile.occupation && <span>• {profile.occupation}</span>}
           </div>

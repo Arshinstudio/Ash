@@ -19,6 +19,9 @@ interface OnboardingDraft {
   name: string;
   age: number;
   gender: Gender;
+  country: string;
+  state: string;
+  city: string;
 }
 
 interface AuthContextValue {
@@ -35,6 +38,9 @@ interface AuthContextValue {
     name: string;
     age: number;
     gender: Gender;
+    country: string;
+    state: string;
+    city: string;
   }) => Promise<'signed_in' | 'needs_verification'>;
   completeOnboarding: (data: OnboardingDraft) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
@@ -63,7 +69,16 @@ function readDraft(uid: string): OnboardingDraft | null {
     const raw = sessionStorage.getItem(draftKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as OnboardingDraft;
-    if (!parsed?.name || !parsed?.age || !parsed?.gender) return null;
+    if (
+      !parsed?.name ||
+      !parsed?.age ||
+      !parsed?.gender ||
+      !parsed?.country ||
+      !parsed?.state ||
+      !parsed?.city
+    ) {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
@@ -206,14 +221,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     name: string;
     age: number;
     gender: Gender;
+    country: string;
+    state: string;
+    city: string;
   }): Promise<'signed_in' | 'needs_verification'> => {
     const cleanName = data.name.trim();
     const ageNum = Number(data.age);
+    const cleanCountry = data.country.trim();
+    const cleanState = data.state.trim();
+    const cleanCity = data.city.trim();
+
     if (!cleanName) {
       throw new Error('Full name is required.');
     }
     if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
       throw new Error('You must be at least 18 years old to register.');
+    }
+    if (!cleanCountry || !cleanState || !cleanCity) {
+      throw new Error('Please select your country, state, and city.');
     }
     if (data.password.length < 6) {
       throw new Error('Password must be at least 6 characters.');
@@ -222,7 +247,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const cred = await createUserWithEmailAndPassword(auth, data.email.trim(), data.password);
       await updateProfile(cred.user, { displayName: cleanName });
-      saveDraft(cred.user.uid, { name: cleanName, age: ageNum, gender: data.gender });
+      saveDraft(cred.user.uid, {
+        name: cleanName,
+        age: ageNum,
+        gender: data.gender,
+        country: cleanCountry,
+        state: cleanState,
+        city: cleanCity,
+      });
       await sendEmailVerification(cred.user);
       setFirebaseUser(cred.user);
       setUser(null);
@@ -242,11 +274,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
       throw new Error('You must be at least 18 years old to join ASH.');
     }
+    const cleanCountry = data.country.trim();
+    const cleanState = data.state.trim();
+    const cleanCity = data.city.trim();
+    if (!cleanCountry || !cleanState || !cleanCity) {
+      throw new Error('Please select your country, state, and city.');
+    }
     await current.getIdToken(true);
     const created = await bootstrapUserProfile(current, {
       name: data.name.trim(),
       age: ageNum,
       gender: data.gender,
+      country: cleanCountry,
+      state: cleanState,
+      city: cleanCity,
     });
     clearDraft(current.uid);
     setUser(created);

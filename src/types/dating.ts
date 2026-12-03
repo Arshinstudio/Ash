@@ -11,8 +11,11 @@ export interface UserProfile {
   photoURL: string;
   photos: string[];
   interests: string[];
-  distance?: number | null; // km (only when real distance is available)
+  distance?: number | null; // approximate city-center distance in km
   occupation?: string;
+  country?: string;
+  state?: string;
+  city?: string;
   locationName?: string;
   isVerified: boolean;
   isOnline?: boolean;
@@ -33,6 +36,9 @@ export interface UserBadge {
 export interface UserPreferences {
   ageRange: { min: number; max: number };
   maxDistance: number;
+  preferredCountry?: string;
+  preferredState?: string;
+  preferredCity?: string;
   genderPreference: GenderPreference;
   showMe: boolean;
   notifications: {

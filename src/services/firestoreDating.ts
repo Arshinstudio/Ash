@@ -17,6 +17,10 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import {
+  calculateApproxCityDistanceKm,
+  formatLocationName,
+} from '../data/locations';
 import type {
   AuthUser,
   ChatMessage,
@@ -42,7 +46,7 @@ const BADGE_CATALOG: Record<string, Omit<UserBadge, 'earnedAt'>> = {
   badge_early: {
     id: 'badge_early',
     name: 'Early Explorer',
-    description: 'Joined the ASH Punjab community',
+    description: 'Joined the ASH community',
     icon: 'compass',
     color: '#4ECDC4',
   },
@@ -57,7 +61,10 @@ const BADGE_CATALOG: Record<string, Omit<UserBadge, 'earnedAt'>> = {
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   ageRange: { min: 21, max: 38 },
-  maxDistance: 50,
+  maxDistance: 20000,
+  preferredCountry: '',
+  preferredState: '',
+  preferredCity: '',
   genderPreference: 'everyone',
   showMe: true,
   notifications: {
@@ -77,6 +84,9 @@ interface StoredPreferencesMap {
   ageMin: number;
   ageMax: number;
   maxDistance: number;
+  preferredCountry?: string;
+  preferredState?: string;
+  preferredCity?: string;
   genderPreference: GenderPreference;
   showMe: boolean;
   notifMatches: boolean;
@@ -130,7 +140,10 @@ function prefsToStored(prefs: UserPreferences): StoredPreferencesMap {
   return {
     ageMin: min,
     ageMax: max,
-    maxDistance: Math.max(1, Math.min(500, Number(prefs.maxDistance) || 50)),
+    maxDistance: Math.max(1, Math.min(20000, Number(prefs.maxDistance) || 20000)),
+    preferredCountry: clampStr(prefs.preferredCountry || '', 80),
+    preferredState: clampStr(prefs.preferredState || '', 80),
+    preferredCity: clampStr(prefs.preferredCity || '', 80),
     genderPreference: ['women', 'men', 'everyone'].includes(prefs.genderPreference)
       ? prefs.genderPreference
       : 'everyone',
@@ -152,7 +165,10 @@ function storedToPrefs(raw?: Partial<StoredPreferencesMap> | null): UserPreferen
       min: Number(raw.ageMin) || 21,
       max: Number(raw.ageMax) || 38,
     },
-    maxDistance: Number(raw.maxDistance) || 50,
+    maxDistance: Number(raw.maxDistance) || 20000,
+    preferredCountry: typeof raw.preferredCountry === 'string' ? raw.preferredCountry : '',
+    preferredState: typeof raw.preferredState === 'string' ? raw.preferredState : '',
+    preferredCity: typeof raw.preferredCity === 'string' ? raw.preferredCity : '',
     genderPreference: (raw.genderPreference as GenderPreference) || 'everyone',
     showMe: raw.showMe !== false,
     notifications: {
@@ -169,8 +185,43 @@ function storedToPrefs(raw?: Partial<StoredPreferencesMap> | null): UserPreferen
   };
 }
 
-function mapPublicProfile(data: Record<string, unknown>): UserProfile {
+function extractLocationFields(data: Record<string, unknown>): {
+  country: string;
+  state: string;
+  city: string;
+  locationName: string;
+} {
+  let country = clampStr(data.country, 80);
+  let state = clampStr(data.state, 80);
+  let city = clampStr(data.city, 80);
+  const rawLoc = clampStr(data.locationName, 160);
+
+  if ((!city || !state || !country) && rawLoc) {
+    const parts = rawLoc
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!city && parts[0]) city = parts[0];
+    if (!state && parts.length >= 2) state = parts[1];
+    if (!country && parts.length >= 3) country = parts[2];
+  }
+
+  const formatted = formatLocationName(city, state, country) || rawLoc || 'India';
+  return { country, state, city, locationName: formatted };
+}
+
+function mapPublicProfile(
+  data: Record<string, unknown>,
+  distanceOrigin?: { city?: string; state?: string; country?: string } | null,
+  showDistance = true
+): UserProfile {
   const createdAt = toIso(data.createdAt);
+  const loc = extractLocationFields(data);
+  const approxDistance =
+    showDistance && distanceOrigin
+      ? calculateApproxCityDistanceKm(distanceOrigin, loc)
+      : null;
+
   return {
     id: String(data.id || ''),
     name: String(data.name || 'ASH Member'),
@@ -182,8 +233,12 @@ function mapPublicProfile(data: Record<string, unknown>): UserProfile {
       ? (data.photos as string[])
       : [String(data.photoURL || DEFAULT_AVATAR)],
     interests: Array.isArray(data.interests) ? (data.interests as string[]) : [],
+    distance: approxDistance,
     occupation: String(data.occupation || ''),
-    locationName: String(data.locationName || 'Punjab, India'),
+    country: loc.country,
+    state: loc.state,
+    city: loc.city,
+    locationName: loc.locationName,
     isVerified: Boolean(data.isVerified),
     isOnline: Boolean(data.isOnline),
     createdAt,
@@ -232,6 +287,9 @@ export async function bootstrapUserProfile(
     name: string;
     age: number;
     gender: Gender;
+    country: string;
+    state: string;
+    city: string;
   }
 ): Promise<AuthUser> {
   const cleanName = clampStr(input.name, 80);
@@ -242,6 +300,14 @@ export async function bootstrapUserProfile(
   if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
     throw new Error('You must be at least 18 years old to join ASH');
   }
+  const cleanCountry = clampStr(input.country, 80);
+  const cleanState = clampStr(input.state, 80);
+  const cleanCity = clampStr(input.city, 80);
+  if (!cleanCountry || !cleanState || !cleanCity) {
+    throw new Error('Country, state, and city are required');
+  }
+  const locationName = clampStr(formatLocationName(cleanCity, cleanState, cleanCountry), 160);
+
   const genderVal: Gender = ['woman', 'man', 'non-binary', 'other'].includes(input.gender)
     ? input.gender
     : 'other';
@@ -260,12 +326,15 @@ export async function bootstrapUserProfile(
     name: cleanName,
     age: ageNum,
     gender: genderVal,
-    bio: 'New to ASH! Excited to meet genuine people across Punjab.',
+    bio: 'New to ASH! Excited to connect with genuine people.',
     photoURL: photo,
     photos: [photo],
-    interests: ['chai', 'travel', 'punjabi music'],
+    interests: ['chai', 'travel', 'music'],
     occupation: 'ASH Member',
-    locationName: 'Chandigarh, Punjab',
+    country: cleanCountry,
+    state: cleanState,
+    city: cleanCity,
+    locationName,
     isVerified: false, // Server rules strictly forbid self-verification
     isOnline: true,
     showMe: true,
@@ -339,6 +408,8 @@ export async function loadAuthUser(fbUser: FirebaseUser): Promise<AuthUser | nul
   const premiumPlan =
     planRaw === 'trial' || planRaw === 'monthly' || planRaw === 'yearly' ? planRaw : null;
 
+  const loc = extractLocationFields(pubData);
+
   return {
     id: uid,
     name: String(pubData.name || fbUser.displayName || 'ASH Member'),
@@ -350,7 +421,10 @@ export async function loadAuthUser(fbUser: FirebaseUser): Promise<AuthUser | nul
     photos: Array.isArray(pubData.photos) ? (pubData.photos as string[]) : [DEFAULT_AVATAR],
     interests: Array.isArray(pubData.interests) ? (pubData.interests as string[]) : [],
     occupation: String(pubData.occupation || ''),
-    locationName: String(pubData.locationName || 'Chandigarh, Punjab'),
+    country: loc.country,
+    state: loc.state,
+    city: loc.city,
+    locationName: loc.locationName,
     isVerified: Boolean(pubData.isVerified),
     isOnline: Boolean(pubData.isOnline),
     createdAt,
@@ -383,6 +457,8 @@ export async function getDiscoverableProfiles(
     maxAge?: number;
     maxDistance?: number;
     gender?: string;
+    country?: string;
+    state?: string;
     city?: string;
     sortBy?: string;
   }
@@ -415,32 +491,91 @@ export async function getDiscoverableProfiles(
 
   const minAge = filters?.minAge ?? currentUser.preferences.ageRange.min ?? 18;
   const maxAge = filters?.maxAge ?? currentUser.preferences.ageRange.max ?? 100;
-  const maxDistance = filters?.maxDistance ?? currentUser.preferences.maxDistance ?? 100;
+  const maxDistance = filters?.maxDistance ?? currentUser.preferences.maxDistance ?? 20000;
   const genderPref = filters?.gender ?? currentUser.preferences.genderPreference ?? 'everyone';
-  const cityFilter =
-    filters?.city && filters.city !== 'All Punjab' ? filters.city.toLowerCase() : null;
-  const viewerCity = (currentUser.locationName || '').split(',')[0].trim().toLowerCase();
+
+  const rawCityFilter = filters?.city;
+  const isExploreOverseas = rawCityFilter === 'Overseas';
+  const prefCountry =
+    filters?.country !== undefined
+      ? filters.country.trim()
+      : (currentUser.preferences.preferredCountry || '').trim();
+  const prefState =
+    filters?.state !== undefined
+      ? filters.state.trim()
+      : (currentUser.preferences.preferredState || '').trim();
+  const prefCity =
+    rawCityFilter !== undefined
+      ? rawCityFilter === 'All Locations' || rawCityFilter === 'Overseas'
+        ? ''
+        : rawCityFilter.trim()
+      : (currentUser.preferences.preferredCity || '').trim();
+
+  const distanceOrigin = prefCity
+    ? { city: prefCity, state: prefState, country: prefCountry }
+    : {
+        city: currentUser.city || (currentUser.locationName || '').split(',')[0]?.trim(),
+        state: currentUser.state,
+        country: currentUser.country,
+      };
+  const showDistance = currentUser.preferences.privacy?.showDistance !== false;
 
   const list = profilesSnap.docs
-    .map((d) => mapPublicProfile(d.data()))
+    .map((d) => mapPublicProfile(d.data(), distanceOrigin, showDistance))
     .filter((p) => {
       if (p.id === currentUser.id) return false;
       if (swipedIds.has(p.id) || blockedIds.has(p.id)) return false;
       if (p.age < Math.max(18, minAge) || p.age > maxAge) return false;
-      if (typeof p.distance === 'number' && p.distance > maxDistance) return false;
       if (genderPref === 'women' && p.gender !== 'woman') return false;
       if (genderPref === 'men' && p.gender !== 'man') return false;
-      if (cityFilter && !(p.locationName || '').toLowerCase().includes(cityFilter)) return false;
+
+      if (isExploreOverseas) {
+        const cLower = (p.country || '').trim().toLowerCase();
+        if (!cLower || cLower === 'india') return false;
+        return true;
+      }
+
+      if (prefCountry) {
+        const matchesCountry =
+          (p.country || '').toLowerCase() === prefCountry.toLowerCase() ||
+          (p.locationName || '').toLowerCase().includes(prefCountry.toLowerCase());
+        if (!matchesCountry) return false;
+      }
+
+      if (prefState) {
+        const matchesState =
+          (p.state || '').toLowerCase() === prefState.toLowerCase() ||
+          (p.locationName || '').toLowerCase().includes(prefState.toLowerCase());
+        if (!matchesState) return false;
+      }
+
+      if (prefCity) {
+        if (maxDistance < 20000 && typeof p.distance === 'number') {
+          if (p.distance > maxDistance) return false;
+        } else {
+          const matchesCity =
+            (p.city || '').toLowerCase() === prefCity.toLowerCase() ||
+            (p.locationName || '').toLowerCase().includes(prefCity.toLowerCase());
+          if (!matchesCity) return false;
+        }
+      } else if (maxDistance < 20000) {
+        if (typeof p.distance === 'number') {
+          if (p.distance > maxDistance) return false;
+        } else if (
+          (p.city || '').toLowerCase() !== (distanceOrigin.city || '').toLowerCase()
+        ) {
+          return false;
+        }
+      }
+
       return true;
     });
 
   if (filters?.sortBy === 'distance') {
     return [...list].sort((a, b) => {
-      const aCity = (a.locationName || '').split(',')[0].trim().toLowerCase();
-      const bCity = (b.locationName || '').split(',')[0].trim().toLowerCase();
-      const aSame = viewerCity && aCity === viewerCity ? 0 : 1;
-      const bSame = viewerCity && bCity === viewerCity ? 0 : 1;
-      if (aSame !== bSame) return aSame - bSame;
+      const da = typeof a.distance === 'number' ? a.distance : Number.MAX_SAFE_INTEGER;
+      const dbDist = typeof b.distance === 'number' ? b.distance : Number.MAX_SAFE_INTEGER;
+      if (da !== dbDist) return da - dbDist;
       return new Date(b.lastActive).getTime() - new Date(a.lastActive).getTime();
     });
   }
@@ -458,7 +593,10 @@ export async function getTopPicks(currentUser: AuthUser): Promise<UserProfile[]>
   const candidates = await getDiscoverableProfiles(currentUser, {
     minAge: 18,
     maxAge: 100,
-    maxDistance: 500,
+    maxDistance: 20000,
+    country: '',
+    state: '',
+    city: '',
     gender: currentUser.preferences.genderPreference,
   });
   return [...candidates]
@@ -997,6 +1135,9 @@ export async function updateProfileDetails(
     name?: string;
     age?: number;
     occupation?: string;
+    country?: string;
+    state?: string;
+    city?: string;
     locationName?: string;
     bio?: string;
     photoURL?: string;
@@ -1012,6 +1153,17 @@ export async function updateProfileDetails(
   if (Number.isNaN(ageNum) || ageNum < 18 || ageNum > 100) {
     throw new Error('Age must be between 18 and 100');
   }
+
+  const nextCountry = clampStr(updates.country ?? currentUser.country ?? '', 80);
+  const nextState = clampStr(updates.state ?? currentUser.state ?? '', 80);
+  const nextCity = clampStr(updates.city ?? currentUser.city ?? '', 80);
+  if (!nextCountry || !nextState || !nextCity) {
+    throw new Error('Country, state, and city are required');
+  }
+  const nextLocationName = clampStr(
+    formatLocationName(nextCity, nextState, nextCountry),
+    160
+  );
 
   const nextPhotoURL = clampStr(updates.photoURL ?? currentUser.photoURL, 500) || DEFAULT_AVATAR;
   const basePhotos = Array.isArray(updates.photos) ? updates.photos : currentUser.photos;
@@ -1032,7 +1184,10 @@ export async function updateProfileDetails(
     name: cleanName,
     age: ageNum,
     occupation: clampStr(updates.occupation ?? currentUser.occupation ?? '', 80),
-    locationName: clampStr(updates.locationName ?? currentUser.locationName ?? '', 100),
+    country: nextCountry,
+    state: nextState,
+    city: nextCity,
+    locationName: nextLocationName,
     bio: clampStr(updates.bio ?? currentUser.bio, 500),
     photoURL: nextPhotoURL,
     photos: cleanPhotos,
@@ -1052,6 +1207,9 @@ export async function updateProfileDetails(
     name: payload.name,
     age: payload.age,
     occupation: payload.occupation,
+    country: payload.country,
+    state: payload.state,
+    city: payload.city,
     locationName: payload.locationName,
     bio: payload.bio,
     photoURL: payload.photoURL,

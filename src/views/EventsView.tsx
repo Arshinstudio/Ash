@@ -192,7 +192,7 @@ export const EventsView: React.FC<EventsViewProps> = ({ onBack }) => {
           <Calendar className="w-10 h-10 mx-auto mb-3 text-[#EC4899]" />
           <h3 className="text-base font-bold mb-1">No community events yet</h3>
           <p className={`text-xs ${isDark ? 'text-[#9B9BC0]' : 'text-[#6B7194]'}`}>
-            Tap &ldquo;Host Event&rdquo; above to organize a meetup in Punjab.
+            Tap &ldquo;Host Event&rdquo; above to organize a meetup near you.
           </p>
         </div>
       ) : (

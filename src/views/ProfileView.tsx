@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { LocationFields } from '../components/LocationFields';
 import { updateProfileDetails } from '../services/firestoreDating';
 
 interface ProfileViewProps {
@@ -35,7 +36,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [name, setName] = useState(user?.name || '');
   const [age, setAge] = useState(String(user?.age || 25));
   const [occupation, setOccupation] = useState(user?.occupation || '');
-  const [locationName, setLocationName] = useState(user?.locationName || '');
+  const [country, setCountry] = useState(user?.country || '');
+  const [state, setState] = useState(user?.state || '');
+  const [city, setCity] = useState(user?.city || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [photoURL, setPhotoURL] = useState(user?.photoURL || '');
   const [interests, setInterests] = useState<string[]>(user?.interests || []);
@@ -49,7 +52,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setName(user.name);
     setAge(String(user.age));
     setOccupation(user.occupation || '');
-    setLocationName(user.locationName || '');
+    setCountry(user.country || '');
+    setState(user.state || '');
+    setCity(user.city || '');
     setBio(user.bio || '');
     setPhotoURL(user.photoURL || '');
     setInterests(user.interests || []);
@@ -67,7 +72,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         name,
         age: Number(age),
         occupation,
-        locationName,
+        country,
+        state,
+        city,
         bio,
         photoURL,
         interests,
@@ -118,7 +125,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
           </div>
           <p className="text-sm text-white/85 truncate">
-            {user.occupation || 'ASH Member'} • {user.locationName || 'Punjab, India'}
+            {user.occupation || 'ASH Member'} • {user.locationName || 'India'}
           </p>
           {user.isPremium && (
             <span className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full bg-[#FFD700] text-[#1A1A2E] text-[11px] font-extrabold">
@@ -267,43 +274,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-bold mb-1 text-[#6B7194]">Occupation</label>
-            <input
-              type="text"
-              maxLength={80}
-              value={occupation}
-              onChange={(e) => setOccupation(e.target.value)}
-              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                isDark ? 'bg-[#232342] border-[#3A3A5C] text-white' : 'bg-[#F5F6FF] border-[#E8EAF6]'
-              }`}
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold mb-1 text-[#6B7194]">City (Punjab, India)</label>
-            <input
-              type="text"
-              maxLength={100}
-              list="punjab-cities"
-              placeholder="e.g. Chandigarh, Punjab"
-              value={locationName}
-              onChange={(e) => setLocationName(e.target.value)}
-              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
-                isDark ? 'bg-[#232342] border-[#3A3A5C] text-white' : 'bg-[#F5F6FF] border-[#E8EAF6]'
-              }`}
-            />
-            <datalist id="punjab-cities">
-              <option value="Chandigarh, Punjab" />
-              <option value="Mohali, Punjab" />
-              <option value="Ludhiana, Punjab" />
-              <option value="Amritsar, Punjab" />
-              <option value="Jalandhar, Punjab" />
-              <option value="Patiala, Punjab" />
-              <option value="Bathinda, Punjab" />
-            </datalist>
-          </div>
+        <div>
+          <label className="block text-xs font-bold mb-1 text-[#6B7194]">Occupation</label>
+          <input
+            type="text"
+            maxLength={80}
+            value={occupation}
+            onChange={(e) => setOccupation(e.target.value)}
+            className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-[#6C63FF] ${
+              isDark ? 'bg-[#232342] border-[#3A3A5C] text-white' : 'bg-[#F5F6FF] border-[#E8EAF6]'
+            }`}
+          />
         </div>
+
+        <LocationFields
+          country={country}
+          state={state}
+          city={city}
+          required
+          onChange={(loc) => {
+            setCountry(loc.country);
+            setState(loc.state);
+            setCity(loc.city);
+          }}
+        />
 
         <div>
           <label className="block text-xs font-bold mb-1 text-[#6B7194]">Primary Photo URL</label>

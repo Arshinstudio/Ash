@@ -41,9 +41,24 @@
           "type": "string",
           "maxLength": 80
         },
+        "country": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
         "locationName": {
           "type": "string",
-          "maxLength": 100
+          "maxLength": 160
         },
         "isVerified": {
           "type": "boolean",
@@ -74,6 +89,9 @@
         "photos",
         "interests",
         "occupation",
+        "country",
+        "state",
+        "city",
         "locationName",
         "isVerified",
         "isOnline",
